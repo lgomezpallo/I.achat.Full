@@ -222,6 +222,31 @@ def test_chat_that_generates_a_file_consumes_one_turn(controls, monkeypatch):
     assert blocked.status_code == 429
 
 
+class UnreachableBackend:
+    def answer(self, messages):
+        raise AssertionError("la planilla determinista no debe llamar al modelo")
+
+
+def test_explicit_spreadsheet_columns_do_not_consume_a_turn(controls, monkeypatch):
+    # Explicit columns fully specify the sheet, so it is built without the model
+    # and must not spend a daily turn. With a limit of 1, charging it would leave
+    # the account unable to hold a single conversation turn.
+    monkeypatch.setenv("IACHAT_DAILY_TURN_LIMIT", "1")
+    monkeypatch.setattr(module, "get_backend", lambda: UnreachableBackend())
+
+    generated = client.post("/api/files/generate", json={
+        "instruction": "Creame una planilla Excel para gastos. "
+                       "Que tenga fecha, concepto, categoría e importe.",
+    })
+    assert generated.status_code == 201, generated.text
+    assert generated.json()["name"] == "planilla.xlsx"
+    assert client.get("/api/usage").json()["used"] == 0
+
+    monkeypatch.setattr(module, "get_backend", lambda: FakeBackend())
+    chat("Un turno normal")
+    assert client.get("/api/usage").json()["used"] == 1
+
+
 def test_memory_suggestions_consume_daily_turn(controls, monkeypatch):
     conversation_id = chat("Prefiero respuestas breves")["conversation_id"]
     monkeypatch.setattr(module, "get_backend", lambda: SuggestionsBackend())
