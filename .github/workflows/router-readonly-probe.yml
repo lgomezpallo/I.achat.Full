@@ -268,3 +268,55 @@ jobs:
           fi
           echo "ROUTER_AUDIT_COMPLETE=read_only"
           REMOTE
+      - name: Discover admin inventory contract (temporary, names only)
+        shell: bash
+        env:
+          ORACLE_HOST: ${{ secrets.ORACLE_HOST }}
+          ORACLE_USER: ${{ secrets.ORACLE_USER }}
+          ORACLE_SSH_KEY: ${{ secrets.ORACLE_SSH_KEY }}
+        run: |
+          set -euo pipefail
+          bash scripts/oracle_ssh_preflight.sh --connect
+          install -d -m 700 "$HOME/.ssh"
+          keyfile="$(mktemp "$HOME/.ssh/disc-key.XXXXXXXX")"
+          knownfile="$(mktemp "$HOME/.ssh/disc-known.XXXXXXXX")"
+          trap 'rm -f "$keyfile" "$knownfile"' EXIT
+          printf '%s\n' "$ORACLE_SSH_KEY" > "$keyfile"
+          chmod 600 "$keyfile"
+          ssh-keyscan -T 10 -t ed25519 "$ORACLE_HOST" 2>/dev/null > "$knownfile"
+          actual="$(ssh-keygen -lf "$knownfile" -E sha256 | awk '{print $2}' | head -1)"
+          test "$actual" = 'SHA256:UDVMx6HCL8d412N+TaY4O0Ob1rGVTWI6vKmz0Dm3yyY'
+          chmod 600 "$knownfile"
+          ssh -i "$keyfile" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$knownfile" -o ConnectTimeout=15 "$ORACLE_USER@$ORACLE_HOST" 'bash -se' <<'REMOTE'
+          set -euo pipefail
+          echo "DISCOVERY_MODE=read_only_names_only"
+          echo "UNIT_ENV_FILES=$(systemctl show router -p EnvironmentFiles --value)"
+          echo "UNIT_ENV_NAMES=$(systemctl show router -p Environment --value | tr ' ' '\n' | grep -oE '^[A-Za-z_][A-Za-z0-9_]*' | sort -u | paste -sd, - || true)"
+          echo "UNIT_FILE_ENV_NAMES=$(sudo -n grep -hoE '^Environment=[A-Za-z_][A-Za-z0-9_]*' /etc/systemd/system/router.service 2>/dev/null | sed 's/^Environment=//' | sort -u | paste -sd, - || true)"
+          wd="$(systemctl show router -p WorkingDirectory --value)"
+          echo "ROUTER_WD=$wd"
+          for f in $(sudo -n bash -c "ls -1 /etc/*router* /etc/default/router* 2>/dev/null"); do
+            echo "ENVFILE_NAMES=$f $(sudo -n sed -nE 's/^(export[[:space:]]+)?([A-Za-z_][A-Za-z0-9_]*)=.*/\2/p' "$f" 2>/dev/null | sort -u | paste -sd, - || true)"
+          done
+          echo "WD_DOTFILES=$(sudo -n ls -1a "$wd" 2>/dev/null | grep -E '^\.env' | paste -sd, - || true)"
+          echo "WD_ENV_NAMES=$(sudo -n sed -nE 's/^(export[[:space:]]+)?([A-Za-z_][A-Za-z0-9_]*)=.*/\2/p' "$wd/.env" 2>/dev/null | sort -u | paste -sd, - || true)"
+          echo "--- code: admin token handling ---"
+          sudo -n grep -rn 'admin_token_required' "$wd/router" --include='*.py' 2>/dev/null | head -20 || true
+          echo "--- code: inventory route ---"
+          sudo -n grep -rn 'inventory' "$wd/router" --include='*.py' 2>/dev/null | grep -E 'def |route\(' | head -20 || true
+          echo "--- code: env var names read by the router ---"
+          sudo -n grep -rhoE 'os\.(environ|getenv)\(["'"'"'][A-Za-z_][A-Za-z0-9_]*' "$wd/router" --include='*.py' 2>/dev/null | sed -E 's/.*["'"'"']//' | sort -u | paste -sd, - || true
+          echo "--- code: admin env var names referenced (names only) ---"
+          sudo -n grep -rhoE '[A-Z][A-Z0-9_]*ADMIN[A-Z0-9_]*' "$wd/router" --include='*.py' 2>/dev/null | sort -u | paste -sd, - || true
+          echo "--- db shape (no values) ---"
+          if sudo -n test -s "$wd/router.db"; then
+            sudo -n python3 - "$wd/router.db" <<'PY'
+          import sqlite3, sys
+          con = sqlite3.connect("file:%s?mode=ro" % sys.argv[1], uri=True)
+          for (name,) in con.execute("select name from sqlite_master where type='table' order by name"):
+              cols = [r[1] for r in con.execute("pragma table_info(%s)" % name)]
+              print("TABLE=%s COLS=%s" % (name, ",".join(cols)))
+          PY
+          fi
+          REMOTE
