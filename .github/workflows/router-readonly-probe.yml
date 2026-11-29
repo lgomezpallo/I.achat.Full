@@ -196,9 +196,22 @@ jobs:
               status, body = get(base + endpoint)
               print("ROUTER_GET_%s_HTTP=%s" % (endpoint.strip("/").replace("/", "_"), status))
               if status == 200 and body:
+                  label = endpoint.strip("/").replace("/", "_")
+                  data = json.loads(body)
                   print("ROUTER_GET_%s_SHAPE=%s" % (
-                      endpoint.strip("/").replace("/", "_"),
-                      json.dumps(shape(json.loads(body)), sort_keys=True)[:1200]))
+                      label, json.dumps(shape(data), sort_keys=True)[:1200]))
+                  if isinstance(data, dict) and isinstance(data.get("providers"), list):
+                      for item in data["providers"]:
+                          if not isinstance(item, dict):
+                              continue
+                          ident = next((item[k] for k in ("id", "provider", "provider_id", "name")
+                                        if isinstance(item.get(k), str)), "?")
+                          scalars = {k: v for k, v in item.items()
+                                     if isinstance(v, (bool, int, float)) or v is None}
+                          counts = item.get("counts") if isinstance(item.get("counts"), dict) else {}
+                          print("ROUTER_INVENTORY_PROVIDER=%s scalars=%s eligible=%s" % (
+                              ident, json.dumps(scalars, sort_keys=True),
+                              counts.get("eligible")))
           PYOPENAPI
           # Inventario admin: sólo si el propio servicio tiene un token admin
           # cargado. Se informa la forma de la respuesta, nunca valores.
