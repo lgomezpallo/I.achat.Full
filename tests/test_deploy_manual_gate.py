@@ -48,6 +48,8 @@ def test_deploy_selects_router_backend_without_direct_provider_keys():
     assert "/etc/router-providers.env" not in script
     assert "/etc/iachat/router.env" in script
     assert "router_url_not_loopback" in script
+    # The credential file may carry only tokens, so the drop-in must define it.
+    assert "Environment=ROUTER_URL=%s" in script
     assert "http://127.0.0.1:8010/health" in script
 
 
