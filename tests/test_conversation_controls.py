@@ -5,9 +5,11 @@ import pytest
 from fastapi.testclient import TestClient
 
 import iachat.app as module
+import iachat.tool_planner as tool_planner
 from iachat.file_workspace import FileWorkspace
 from iachat.store import ConversationStore
 from iachat.structured_data import StructuredStore
+from iachat.tool_planner import FileAction
 
 client = TestClient(module.app, base_url="https://testserver")
 
@@ -201,6 +203,23 @@ def test_file_generation_consumes_daily_turn(controls, monkeypatch):
     blocked = client.post("/api/files/generate", json={"instruction": "Otra nota"})
     assert blocked.status_code == 429
     assert blocked.json()["detail"] == "daily_limit_reached"
+
+
+def test_chat_that_generates_a_file_consumes_one_turn(controls, monkeypatch):
+    # The plain chat path reserves the turn and the in-chat file tool must not
+    # reserve it again: with a limit of 1, a double charge would reject the very
+    # request that generated the file.
+    monkeypatch.setenv("IACHAT_DAILY_TURN_LIMIT", "1")
+    monkeypatch.setattr(module, "get_backend", lambda: FileBackend())
+    monkeypatch.setattr(tool_planner, "is_file_action_candidate", lambda text: True)
+    monkeypatch.setattr(tool_planner, "select_file_action",
+                        lambda *args, **kwargs: FileAction("create"))
+
+    generated = chat("Creá un informe descargable")
+    assert generated["generated_file"]["name"] == "nota.md"
+    assert client.get("/api/usage").json()["used"] == 1
+    blocked = client.post("/api/chat", json={"text": "Otra consulta"})
+    assert blocked.status_code == 429
 
 
 def test_memory_suggestions_consume_daily_turn(controls, monkeypatch):
