@@ -67,6 +67,17 @@ La memoria actual se guarda **explícitamente** desde el panel Memoria de la PWA
 
 **Seguridad:** habilitar `IACHAT_PASSWORD` y `IACHAT_AUTH_SECRET` (valor secreto fuerte) y usar HTTPS en producción. El acceso sin configurar contraseña deja las API privadas sin autenticación. Nunca publicar claves ni el archivo SQLite.
 
+## Respaldo de la base
+
+El despliegue instala `iachat-backup.timer`, que toma todos los días a las 03:20 UTC un snapshot consistente de SQLite (API de backup online, sin detener el servicio) en `/var/backups/iachat` y conserva los 14 más recientes. El directorio es `0700`, cada archivo `0600`, y la retención nunca toca archivos ajenos al respaldo. Para instalarlo o reinstalarlo a mano:
+
+```sh
+sudo bash scripts/install_backup_timer.sh ~/Proyecto/Aplicaciones/IAchat
+python3 scripts/verify_backup.py /var/backups/iachat/iachat-AAAAMMDDTHHMMSSZ.db
+```
+
+El verificador abre la copia en sólo lectura, corre `integrity_check` y `foreign_key_check` e informa únicamente conteos de filas, nunca contenido. `python3 scripts/restore_drill.py` va un paso más allá: copia el snapshot más reciente a un temporal privado, lo abre como base restaurada (lectura y escritura), comprueba integridad y conteos, y borra la copia. El despliegue lo ejecuta en cada publicación. Restaurar es manual y con el servicio detenido: copiar el archivo sobre `IACHAT_DB` (root, `0600`), borrar `-wal`/`-shm` viejos y reiniciar `iachat`. El respaldo vive en la misma VM: para protegerlo de perder el host hay que copiarlo afuera, y no reemplaza verificar que `/data` sea un volumen persistente.
+
 ## Sugerencias de memoria
 
 Desde el panel de Memoria, abrí una conversación y tocá «Sugerir recuerdos de este chat». IAchat pide a Router que proponga hasta tres datos estables; podés editar, aprobar o descartar. Nada queda registrado sin aprobación. Las sugerencias generadas por IA pueden ser erróneas: revisarlas antes de guardar. Esta función todavía no genera sugerencias automáticamente al terminar cada chat.

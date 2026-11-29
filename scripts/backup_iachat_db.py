@@ -1,11 +1,26 @@
-"""Private consistent SQLite snapshot before IAchat deployment; no user data in logs."""
+"""Private consistent SQLite snapshots for IAchat; no user data in logs.
+
+Two modes, both root-only because they read the running service environment:
+
+* predeploy: ``IACHAT_DB_BACKUP_TARGET`` names one exact file, never replaced.
+* scheduled: ``IACHAT_DB_BACKUP_DIR`` (or ``--scheduled``) writes a timestamped
+  snapshot into a private directory and keeps the newest
+  ``IACHAT_DB_BACKUP_KEEP`` (default 14), pruning older ones.
+"""
 from __future__ import annotations
 import os
+import re
+from datetime import datetime, timezone
 from pathlib import Path
 import sqlite3
 import subprocess
 import sys
 from urllib.parse import quote
+
+DEFAULT_BACKUP_DIR = "/var/backups/iachat"
+DEFAULT_KEEP = 14
+# Fixed-width UTC name: lexical order is chronological order.
+BACKUP_NAME = re.compile(r"^iachat-\d{8}T\d{6}Z\.db$")
 
 
 def backup_database(db_path: Path, target: Path) -> None:
@@ -33,15 +48,13 @@ def backup_database(db_path: Path, target: Path) -> None:
         raise
 
 
-def main() -> None:
-    if os.geteuid() != 0:
-        raise RuntimeError("root_required_for_service_db_snapshot")
-    target_raw = os.environ.get("IACHAT_DB_BACKUP_TARGET", "")
-    if not target_raw:
-        raise RuntimeError("backup_target_missing")
-    target = Path(target_raw).absolute()
-    if target.exists():
-        raise RuntimeError("backup_target_already_exists")
+def service_database_path() -> Path:
+    """Resolve the database the running unit uses, without trusting defaults.
+
+    The unit may run with a different working directory and an environment file,
+    so the path is read from the live process instead of the backup job's own
+    environment.
+    """
     pid = int(subprocess.check_output(
         ["systemctl", "show", "iachat", "-p", "MainPID", "--value"],
         text=True, timeout=8).strip())
@@ -61,13 +74,80 @@ def main() -> None:
     db_path = db_path.resolve()
     if not db_path.is_file():
         raise RuntimeError("service_database_missing")
-    backup_database(db_path, target)
+    return db_path
+
+
+def scheduled_target(directory: Path, now: datetime | None = None) -> Path:
+    moment = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
+    return directory / f"iachat-{moment:%Y%m%dT%H%M%SZ}.db"
+
+
+def prune_backups(directory: Path, keep: int) -> list[Path]:
+    """Delete the oldest snapshots beyond ``keep``; leave every other file.
+
+    Only names this tool creates are considered, so an operator's own copy in
+    the same directory is never removed. Names are fixed-width UTC, so sorting
+    them is chronological.
+    """
+    if keep < 1:
+        raise RuntimeError("retention_must_be_positive")
+    snapshots = sorted(
+        entry for entry in directory.iterdir()
+        if entry.is_file() and BACKUP_NAME.match(entry.name)
+    )
+    expired = snapshots[:-keep] if len(snapshots) > keep else []
+    for path in expired:
+        path.unlink(missing_ok=True)
+    return expired
+
+
+def _predeploy_main() -> None:
+    target = Path(os.environ["IACHAT_DB_BACKUP_TARGET"]).absolute()
+    if target.exists():
+        raise RuntimeError("backup_target_already_exists")
+    backup_database(service_database_path(), target)
     print("Predeploy SQLite online backup: OK (private, verified)", flush=True)
+
+
+def _scheduled_main() -> None:
+    directory = Path(os.environ.get("IACHAT_DB_BACKUP_DIR", DEFAULT_BACKUP_DIR)).absolute()
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    # Snapshots hold full conversation history: keep the directory private even
+    # if it already existed with wider permissions.
+    directory.chmod(0o700)
+    try:
+        keep = int(os.environ.get("IACHAT_DB_BACKUP_KEEP", str(DEFAULT_KEEP)))
+    except ValueError:
+        raise RuntimeError("retention_invalid") from None
+    if keep < 1:
+        raise RuntimeError("retention_must_be_positive")
+    target = scheduled_target(directory)
+    if target.exists():
+        raise RuntimeError("backup_target_already_exists")
+    backup_database(service_database_path(), target)
+    expired = prune_backups(directory, keep)
+    print(
+        f"IAchat scheduled backup: OK name={target.name} "
+        f"kept={min(keep, len(list(directory.glob('iachat-*.db'))))} pruned={len(expired)}",
+        flush=True,
+    )
+
+
+def main() -> None:
+    if os.geteuid() != 0:
+        raise RuntimeError("root_required_for_service_db_snapshot")
+    if os.environ.get("IACHAT_DB_BACKUP_TARGET"):
+        _predeploy_main()
+        return
+    if "--scheduled" in sys.argv[1:] or os.environ.get("IACHAT_DB_BACKUP_DIR"):
+        _scheduled_main()
+        return
+    raise RuntimeError("backup_target_missing")
 
 
 if __name__ == "__main__":
     try:
         main()
     except Exception as exc:
-        print("Predeploy SQLite backup failed:", type(exc).__name__, flush=True)
+        print("SQLite backup failed:", type(exc).__name__, flush=True)
         sys.exit(1)
