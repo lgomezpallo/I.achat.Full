@@ -4,6 +4,7 @@ import sqlite3
 import time
 import hashlib
 import secrets
+from datetime import datetime, timedelta, timezone
 from threading import Lock
 from .conversation_summary import build_summary
 
@@ -28,6 +29,10 @@ class ConversationStore:
         index_cols = {c[1] for c in self._db.execute("PRAGMA table_info(conversation_index)")}
         if "project" not in index_cols:
             self._db.execute("ALTER TABLE conversation_index ADD COLUMN project TEXT NOT NULL DEFAULT ''")
+        if "pinned" not in index_cols:
+            self._db.execute("ALTER TABLE conversation_index ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0")
+        if "archived" not in index_cols:
+            self._db.execute("ALTER TABLE conversation_index ADD COLUMN archived INTEGER NOT NULL DEFAULT 0")
         self._db.execute(
             "CREATE TABLE IF NOT EXISTS automatic_memory_log ("
             "id TEXT PRIMARY KEY, memory_id TEXT NOT NULL, owner TEXT NOT NULL, "
@@ -53,6 +58,33 @@ class ConversationStore:
             "owner TEXT NOT NULL, conversation_id TEXT NOT NULL, version INTEGER NOT NULL, "
             "summary_json TEXT NOT NULL, "
             "PRIMARY KEY(owner,conversation_id))"
+        )
+        # One row per owner and UTC day. Only turns that reach a model are
+        # counted; the limit itself is configured outside the store.
+        self._db.execute(
+            "CREATE TABLE IF NOT EXISTS usage_daily ("
+            "owner TEXT NOT NULL, day TEXT NOT NULL, turns INTEGER NOT NULL DEFAULT 0, "
+            "PRIMARY KEY(owner, day))"
+        )
+        # Minimal, owner-scoped audit trail: action names and short references,
+        # never message content, credentials or provider output.
+        self._db.execute(
+            "CREATE TABLE IF NOT EXISTS audit_log ("
+            "id INTEGER PRIMARY KEY AUTOINCREMENT, owner TEXT NOT NULL, "
+            "action TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL)"
+        )
+        self._db.execute("CREATE INDEX IF NOT EXISTS idx_audit_log_created ON audit_log(id DESC)")
+        # Read-only conversation links. Only a token hash would be stronger,
+        # but the token is never logged and can be revoked at any time.
+        self._db.execute(
+            "CREATE TABLE IF NOT EXISTS conversation_shares ("
+            "token TEXT PRIMARY KEY, conversation_id TEXT NOT NULL, owner TEXT NOT NULL, "
+            "created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, "
+            "revoked INTEGER NOT NULL DEFAULT 0)"
+        )
+        self._db.execute(
+            "CREATE INDEX IF NOT EXISTS idx_conversation_shares_lookup "
+            "ON conversation_shares(owner, conversation_id)"
         )
         self._db.commit()
         self._lock = Lock()
@@ -229,15 +261,24 @@ class ConversationStore:
                  for name, image in zip(names, images)],
             )
 
-    def list_conversations(self, owner: str = "admin", project: str | None = None) -> list[dict]:
+    def list_conversations(self, owner: str = "admin", project: str | None = None,
+                           include_archived: bool = False) -> list[dict]:
         with self._lock:
             rows = self._db.execute(
-                "SELECT c.id, COALESCE(i.title, 'Conversación'), COALESCE(i.updated_at, 0), COALESCE(i.project, '') "
+                "SELECT c.id, COALESCE(i.title, 'Conversación'), COALESCE(i.updated_at, 0), "
+                "COALESCE(i.project, ''), COALESCE(i.pinned, 0), COALESCE(i.archived, 0) "
                 "FROM conversations c LEFT JOIN conversation_index i "
                 "ON i.id=c.id AND i.owner=c.owner "
-                "WHERE c.owner=? ORDER BY COALESCE(i.updated_at, 0) DESC, c.rowid DESC", (owner,)
+                "WHERE c.owner=? ORDER BY COALESCE(i.archived, 0) ASC, "
+                "COALESCE(i.pinned, 0) DESC, COALESCE(i.updated_at, 0) DESC, c.rowid DESC", (owner,)
             ).fetchall()
-        return [{"id": r[0], "title": r[1], "updated_at": r[2], "project": r[3]} for r in rows if project is None or r[3] == project]
+        return [
+            {"id": r[0], "title": r[1], "updated_at": r[2], "project": r[3],
+             "pinned": bool(r[4]), "archived": bool(r[5])}
+            for r in rows
+            if (project is None or r[3] == project)
+            and (include_archived or not r[5])
+        ]
 
     def put(self, conversation_id: str, history: list[dict[str, str]], owner: str = "admin", project: str = "", image_attachments: list[tuple[str, str]] | None = None) -> None:
         """Append-only message text, plus atomic versioned extractive summary.
@@ -430,6 +471,85 @@ class ConversationStore:
             self._db.commit()
             return cursor.rowcount > 0
 
+    def set_conversation_title(self, conversation_id: str, title: str, owner: str = "admin") -> bool:
+        with self._lock:
+            cursor = self._db.execute(
+                "UPDATE conversation_index SET title=? WHERE id=? AND owner=? "
+                "AND EXISTS(SELECT 1 FROM conversations WHERE id=? AND owner=?)",
+                (title, conversation_id, owner, conversation_id, owner))
+            self._db.commit()
+            return cursor.rowcount > 0
+
+    def set_conversation_pinned(self, conversation_id: str, value: bool, owner: str = "admin") -> bool:
+        return self._set_index_flag(conversation_id, owner, "pinned", value)
+
+    def set_conversation_archived(self, conversation_id: str, value: bool, owner: str = "admin") -> bool:
+        return self._set_index_flag(conversation_id, owner, "archived", value)
+
+    def _set_index_flag(self, conversation_id: str, owner: str, column: str, value: bool) -> bool:
+        # Column names are fixed here; never interpolate caller input.
+        if column not in ("pinned", "archived"):
+            raise ValueError("invalid_conversation_flag")
+        with self._lock:
+            cursor = self._db.execute(
+                f"UPDATE conversation_index SET {column}=? WHERE id=? AND owner=? "
+                "AND EXISTS(SELECT 1 FROM conversations WHERE id=? AND owner=?)",
+                (int(bool(value)), conversation_id, owner, conversation_id, owner))
+            self._db.commit()
+            return cursor.rowcount > 0
+
+    def replace_last_answer(self, conversation_id: str, owner: str, record: dict) -> list[dict] | None:
+        """Swap the last assistant record for a regenerated one.
+
+        Only the model output changes; the user turn and the extractive summary
+        remain authoritative. Existing earlier turns stay byte-for-byte intact.
+        """
+        with self._lock, self._db:
+            self._db.execute("BEGIN IMMEDIATE")
+            row = self._db.execute(
+                "SELECT history FROM conversations WHERE id=? AND owner=?",
+                (conversation_id, owner)).fetchone()
+            if row is None:
+                return None
+            history = json.loads(row[0])
+            if not history or history[-1].get("role") != "assistant":
+                return None
+            history[-1] = record
+            self._db.execute(
+                "UPDATE conversations SET history=? WHERE id=? AND owner=?",
+                (json.dumps(history, ensure_ascii=False), conversation_id, owner))
+            self._db.execute(
+                "UPDATE conversation_index SET updated_at=? WHERE id=? AND owner=?",
+                (int(time.time()), conversation_id, owner))
+            return history
+
+    def edit_last_user_message(self, conversation_id: str, owner: str, content: str) -> bool:
+        """Replace the last user turn and drop its answer so it can be re-run.
+
+        Image attachments keep their message index; the extractive summary is
+        rebuilt lazily by get_summary()/put() because a user quote changed.
+        """
+        with self._lock, self._db:
+            self._db.execute("BEGIN IMMEDIATE")
+            row = self._db.execute(
+                "SELECT history FROM conversations WHERE id=? AND owner=?",
+                (conversation_id, owner)).fetchone()
+            if row is None:
+                return False
+            history = json.loads(row[0])
+            if (len(history) < 2 or history[-1].get("role") != "assistant"
+                    or history[-2].get("role") != "user"):
+                return False
+            history = history[:-1]
+            history[-1] = {**history[-1], "content": content}
+            self._db.execute(
+                "UPDATE conversations SET history=? WHERE id=? AND owner=?",
+                (json.dumps(history, ensure_ascii=False), conversation_id, owner))
+            self._db.execute(
+                "UPDATE conversation_index SET updated_at=? WHERE id=? AND owner=?",
+                (int(time.time()), conversation_id, owner))
+            return True
+
     def delete(self, conversation_id: str, owner: str = "admin") -> bool:
         """Delete all conversation records atomically, never a partial history.
 
@@ -458,6 +578,12 @@ class ConversationStore:
                 "DELETE FROM conversation_summary_state WHERE conversation_id=? AND owner=?",
                 (conversation_id, owner),
             )
+            # Revoke rather than delete so the owner keeps an audit trail of
+            # links that used to be public.
+            self._db.execute(
+                "UPDATE conversation_shares SET revoked=1 WHERE conversation_id=? AND owner=?",
+                (conversation_id, owner),
+            )
             return cursor.rowcount > 0
 
     def search_conversations(self, query: str, owner: str = "admin", limit: int = 25, project: str | None = None) -> list[dict]:
@@ -468,15 +594,20 @@ class ConversationStore:
         matches = []
         for info in self.list_conversations(owner, project):
             history = self.get(info["id"], owner) or []
-            found = next((m["content"] for m in history
-                          if needle in m.get("content", "").casefold()), None)
-            if found is None and needle not in info["title"].casefold():
+            hits = [index for index, message in enumerate(history)
+                    if needle in str(message.get("content", "")).casefold()]
+            if not hits and needle not in info["title"].casefold():
                 continue
-            excerpt = found or info["title"]
-            pos = excerpt.casefold().find(needle)
-            start = max(0, pos - 70)
-            snippet = excerpt[start:start + 210]
-            matches.append({**info, "excerpt": snippet})
+            if hits:
+                excerpt = str(history[hits[0]].get("content", ""))
+                pos = excerpt.casefold().find(needle)
+                start = max(0, pos - 70)
+                snippet = excerpt[start:start + 210]
+                matches.append({**info, "excerpt": snippet,
+                                "message_index": hits[0], "hit_count": len(hits)})
+            else:
+                matches.append({**info, "excerpt": info["title"],
+                                "message_index": None, "hit_count": 0})
             if len(matches) >= limit:
                 break
         return matches
@@ -630,3 +761,173 @@ class ConversationStore:
             cursor = self._db.execute("DELETE FROM memories WHERE id=? AND owner=?", (memory_id, owner))
             self._db.commit()
             return cursor.rowcount > 0
+
+    # --- Daily turn quota -------------------------------------------------
+
+    @staticmethod
+    def _utc_day() -> str:
+        return time.strftime("%Y-%m-%d", time.gmtime())
+
+    @staticmethod
+    def _utc_reset_at() -> str:
+        now = datetime.now(timezone.utc)
+        reset = (now + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
+        return reset.isoformat()
+
+    def consume_turn(self, owner: str, limit: int = 0) -> dict:
+        """Atomically reserve one model turn for today's UTC date.
+
+        A limit of 0 means unlimited. The reservation happens before any
+        provider call so concurrent requests cannot exceed the cap.
+        """
+        day = self._utc_day()
+        with self._lock, self._db:
+            self._db.execute("BEGIN IMMEDIATE")
+            row = self._db.execute(
+                "SELECT turns FROM usage_daily WHERE owner=? AND day=?", (owner, day)
+            ).fetchone()
+            used = row[0] if row else 0
+            if limit > 0 and used >= limit:
+                return {"allowed": False, "used": used, "limit": limit,
+                        "remaining": 0, "day": day, "reset_at": self._utc_reset_at()}
+            used += 1
+            self._db.execute(
+                "INSERT INTO usage_daily(owner,day,turns) VALUES(?,?,?) "
+                "ON CONFLICT(owner,day) DO UPDATE SET turns=excluded.turns",
+                (owner, day, used))
+        return {"allowed": True, "used": used, "limit": limit,
+                "remaining": max(0, limit - used) if limit > 0 else None,
+                "day": day, "reset_at": self._utc_reset_at()}
+
+    def usage_today(self, owner: str, limit: int = 0) -> dict:
+        day = self._utc_day()
+        with self._lock:
+            row = self._db.execute(
+                "SELECT turns FROM usage_daily WHERE owner=? AND day=?", (owner, day)
+            ).fetchone()
+        used = row[0] if row else 0
+        return {"used": used, "limit": limit,
+                "remaining": max(0, limit - used) if limit > 0 else None,
+                "day": day, "reset_at": self._utc_reset_at()}
+
+    # --- Minimal audit trail ---------------------------------------------
+
+    def audit(self, owner: str, action: str, detail: str = "") -> None:
+        """Record an action name only; never message text or credentials."""
+        try:
+            with self._lock:
+                self._db.execute(
+                    "INSERT INTO audit_log(owner,action,detail,created_at) VALUES(?,?,?,?)",
+                    (str(owner)[:64], str(action)[:40], str(detail)[:160], int(time.time())))
+                self._db.execute(
+                    "DELETE FROM audit_log WHERE id NOT IN "
+                    "(SELECT id FROM audit_log ORDER BY id DESC LIMIT 5000)")
+                self._db.commit()
+        except sqlite3.Error:
+            # Auditing must never break the user-facing operation.
+            self._db.rollback()
+
+    def list_audit(self, limit: int = 50, owner: str | None = None) -> list[dict]:
+        limit = max(1, min(int(limit), 200))
+        with self._lock:
+            if owner is None:
+                rows = self._db.execute(
+                    "SELECT owner,action,detail,created_at FROM audit_log "
+                    "ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
+            else:
+                rows = self._db.execute(
+                    "SELECT owner,action,detail,created_at FROM audit_log "
+                    "WHERE owner=? ORDER BY id DESC LIMIT ?", (owner, limit)).fetchall()
+        return [{"owner": r[0], "action": r[1], "detail": r[2], "created_at": r[3]}
+                for r in rows]
+
+    # --- Read-only share links -------------------------------------------
+
+    def create_share(self, conversation_id: str, owner: str, days: int = 7) -> dict | None:
+        if type(days) is not int or not 1 <= days <= 30:
+            raise ValueError("invalid_share_days")
+        if not self.exists(conversation_id, owner):
+            return None
+        token = secrets.token_urlsafe(24)
+        now = int(time.time())
+        expires_at = now + days * 86400
+        with self._lock:
+            self._db.execute(
+                "INSERT INTO conversation_shares(token,conversation_id,owner,created_at,expires_at) "
+                "VALUES(?,?,?,?,?)", (token, conversation_id, owner, now, expires_at))
+            self._db.commit()
+        return {"token": token, "created_at": now, "expires_at": expires_at, "days": days}
+
+    def active_shares(self, conversation_id: str, owner: str) -> list[dict]:
+        now = int(time.time())
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT token,created_at,expires_at FROM conversation_shares "
+                "WHERE conversation_id=? AND owner=? AND revoked=0 AND expires_at>? "
+                "ORDER BY created_at DESC", (conversation_id, owner, now)).fetchall()
+        return [{"token": r[0], "created_at": r[1], "expires_at": r[2]} for r in rows]
+
+    def get_share(self, token: str) -> dict | None:
+        now = int(time.time())
+        with self._lock:
+            row = self._db.execute(
+                "SELECT conversation_id,owner,expires_at FROM conversation_shares "
+                "WHERE token=? AND revoked=0 AND expires_at>?", (token, now)).fetchone()
+        return {"conversation_id": row[0], "owner": row[1], "expires_at": row[2]} if row else None
+
+    def revoke_share(self, token: str, owner: str) -> bool:
+        with self._lock:
+            cursor = self._db.execute(
+                "UPDATE conversation_shares SET revoked=1 WHERE token=? AND owner=?",
+                (token, owner))
+            self._db.commit()
+            return cursor.rowcount > 0
+
+    def conversation_title(self, conversation_id: str, owner: str = "admin") -> str:
+        with self._lock:
+            row = self._db.execute(
+                "SELECT title FROM conversation_index WHERE id=? AND owner=?",
+                (conversation_id, owner)).fetchone()
+        return row[0] if row else "Conversación"
+
+    # --- Account deletion -------------------------------------------------
+
+    def is_oidc_user(self, username: str) -> bool:
+        with self._lock:
+            row = self._db.execute(
+                "SELECT 1 FROM oidc_identities WHERE username=? LIMIT 1", (username,)).fetchone()
+        return row is not None
+
+    def delete_account(self, username: str) -> bool:
+        """Delete every owner-scoped row and the account, in one transaction.
+
+        Refuses to remove the last enabled administrator so the installation
+        cannot be left without an operator.
+        """
+        with self._lock, self._db:
+            self._db.execute("BEGIN IMMEDIATE")
+            row = self._db.execute(
+                "SELECT admin FROM users WHERE username=?", (username,)).fetchone()
+            if row is None:
+                return False
+            if row[0]:
+                admins = self._db.execute(
+                    "SELECT COUNT(*) FROM users WHERE admin=1 AND enabled=1").fetchone()[0]
+                if admins <= 1:
+                    raise ValueError("last_admin")
+            for table, column in (
+                ("conversations", "owner"),
+                ("conversation_index", "owner"),
+                ("memories", "owner"),
+                ("automatic_memory_log", "owner"),
+                ("image_attachments", "owner"),
+                ("conversation_summary_versions", "owner"),
+                ("conversation_summary_state", "owner"),
+                ("usage_daily", "owner"),
+                ("conversation_shares", "owner"),
+                ("audit_log", "owner"),
+                ("oidc_identities", "username"),
+            ):
+                self._db.execute(f"DELETE FROM {table} WHERE {column}=?", (username,))
+            self._db.execute("DELETE FROM users WHERE username=?", (username,))
+            return True

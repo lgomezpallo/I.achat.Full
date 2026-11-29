@@ -9,6 +9,11 @@ Chat conversacional independiente de proveedores. Toda inferencia pasa por **Rou
 - historial persistente en SQLite;
 - recuperación y borrado de conversaciones desde el servidor;
 - memoria explícita y editable entre conversaciones;
+- control de conversaciones: renombrar, fijar, archivar, mover y exportar a PDF o Markdown;
+- acciones por mensaje: copiar, regenerar la última respuesta y editar el último turno;
+- enlaces de sólo lectura con vencimiento y revocación;
+- cuota diaria de turnos por usuario y registro de actividad para administradores;
+- borrado de la cuenta y de todos sus datos por el propio usuario;
 - conexión exclusiva con Router por HTTP;
 - health check;
 - tests automáticos y CI.
@@ -38,6 +43,17 @@ Abrí `http://localhost:8000`.
 - `POST /api/memories` — crear un recuerdo (`content`)
 - `PUT /api/memories/{id}` — editar recuerdo
 - `DELETE /api/memories/{id}` — borrar recuerdo
+- `PUT /api/conversations/{id}/title` — renombrar
+- `PUT /api/conversations/{id}/pinned?value=true` — fijar o soltar
+- `PUT /api/conversations/{id}/archived?value=true` — archivar o desarchivar
+- `GET /api/conversations/{id}/export?format=md|pdf` — exportar una conversación
+- `POST /api/conversations/{id}/share` — crear un enlace de sólo lectura (`days`, 1–30)
+- `GET /api/conversations/{id}/shares` — enlaces activos
+- `DELETE /api/shares/{token}` — revocar un enlace
+- `GET /share/{token}` — página pública de sólo lectura (sin sesión)
+- `GET /api/usage` — turnos consumidos hoy y límite vigente
+- `GET /api/audit` — actividad reciente (sólo administradores)
+- `POST /api/account/delete` — borrar la cuenta propia y sus datos
 
 ## Límite de responsabilidad
 
@@ -54,3 +70,15 @@ La memoria actual se guarda **explícitamente** desde el panel Memoria de la PWA
 ## Sugerencias de memoria
 
 Desde el panel de Memoria, abrí una conversación y tocá «Sugerir recuerdos de este chat». IAchat pide a Router que proponga hasta tres datos estables; podés editar, aprobar o descartar. Nada queda registrado sin aprobación. Las sugerencias generadas por IA pueden ser erróneas: revisarlas antes de guardar. Esta función todavía no genera sugerencias automáticamente al terminar cada chat.
+
+## Límite diario y control
+
+`IACHAT_DAILY_TURN_LIMIT` define cuántos turnos que llegan a un modelo puede usar cada usuario por día UTC. El valor por defecto es `150`; `0` desactiva el límite. Al agotarse, `/api/chat` responde `429 daily_limit_reached` con `Retry-After` hasta la medianoche UTC, y `GET /api/usage` muestra el consumo. También consumen turno la generación o edición de archivos, las sugerencias de memoria y los registros estructurados, de modo que el tope no se pueda esquivar usando una herramienta en lugar de un chat. Las acciones que no consultan un modelo (guardar un recuerdo explícito, renombrar, mover, archivar) no consumen turno. El contador vive en SQLite, así que sobrevive a reinicios.
+
+Los administradores ven la actividad reciente (inicios de sesión, borrados, enlaces, cambios de cuentas) en Opciones → Administrar cuentas. El registro guarda sólo usuario, acción, referencia corta y fecha; nunca el contenido de los mensajes, tokens ni claves.
+
+Cada usuario puede borrar su cuenta y todos sus datos desde Opciones. Se exige escribir el nombre de usuario y, en cuentas con contraseña, la contraseña actual. El último administrador habilitado no puede borrarse, para no dejar la instalación sin operador.
+
+## Enlaces para compartir
+
+Desde el menú (⋯) de una conversación se crea un enlace de sólo lectura válido entre 1 y 30 días. `/share/{token}` es público para quien tenga el enlace, no pide sesión y muestra el texto escapado, sin HTML ni scripts. El autor puede revocarlo antes del vencimiento; al borrar la conversación también se revocan sus enlaces. No compartas enlaces de conversaciones con información sensible.

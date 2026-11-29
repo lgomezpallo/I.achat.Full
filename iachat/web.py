@@ -37,6 +37,13 @@ header{height:62px;min-height:62px;display:flex;align-items:center;justify-conte
 .loginbox input{border:1px solid var(--edge);background:var(--bg);color:var(--txt);padding:13px;border-radius:12px;width:100%}
 .loginbox button{background:var(--accent);color:#111b2b;border-radius:12px;padding:12px;font-weight:650}
 #loginError{color:#ff9da7;font-size:12px}
+.msg-actions{display:flex;gap:12px;margin-top:7px;flex-wrap:wrap}.msg-actions button{background:transparent;color:var(--muted);font-size:11px;padding:2px 0}.msg-actions button:hover,.msg-actions button:focus-visible{color:var(--accent)}
+.msg.highlight{outline:2px solid var(--accent);outline-offset:6px;border-radius:12px;animation:iaflash 2.4s ease-out}
+@keyframes iaflash{0%{background:#2b3d59}100%{background:transparent}}
+.conv-menu{position:fixed;z-index:40;background:#1b2432;border:1px solid var(--edge);border-radius:13px;padding:6px;box-shadow:0 14px 42px #000a;display:grid;min-width:192px}
+.conv-menu button{background:transparent;text-align:left;padding:10px 12px;border-radius:9px;font-size:14px}.conv-menu button:hover{background:#29374b}
+.history-item .pin{color:var(--accent);margin-right:4px}
+.usage-line{font-size:12px;color:var(--muted);margin:2px 0 10px}
 .hidden{display:none!important}
 </style></head><body>
 <div class="shell">
@@ -46,7 +53,7 @@ header{height:62px;min-height:62px;display:flex;align-items:center;justify-conte
 <div class="attachment-menu" id="attachmentMenu" hidden><button type="button" id="pickImages">🖼️ Imagen <span>JPG, PNG o WebP</span></button><button type="button" id="takePhoto">📷 Cámara <span>Sacar una foto</span></button><button type="button" id="pickDocuments">📄 Documento <span>PDF, Word, Excel, CSV, JSON, HTML, TXT o MD</span></button><button type="button" id="composeFile">✦ Crear archivo <span>TXT, MD, CSV, JSON, HTML, PDF, Word, Excel</span></button></div>
 <form id="form" class="composer"><button type="button" class="attach" aria-expanded="false" aria-controls="attachmentMenu" title="Adjuntar imagen o documento" aria-label="Abrir menú de adjuntos"><span class="attach-icon" aria-hidden="true">+</span></button><input type="file" id="attachments" accept=".txt,.md,.csv,.json,.html,.pdf,.docx,.xlsx" multiple hidden><input type="file" id="imageAttachments" accept="image/jpeg,image/png,image/webp" multiple hidden><input type="file" id="cameraAttachment" accept="image/*" capture="environment" hidden><textarea id="input" rows="1" placeholder="Escribí un mensaje…"></textarea><button class="send" aria-label="Enviar">↑</button></form>
 <p id="selectedFiles" class="note"></p><p id="note" class="note">Revisá la información importante antes de usarla.</p></div>
-<aside id="drawer"><div class="drawer-head"><strong>Conversaciones</strong><button id="close" class="iconbtn">×</button></div><button class="history-item" id="drawerNew">+ Nueva conversación</button><input id="historySearch" type="search" placeholder="Buscar en mis conversaciones" autocomplete="off" style="width:100%;padding:11px;margin-bottom:10px;background:var(--bg);color:var(--txt);border:1px solid var(--edge);border-radius:11px"><div id="historySearchStatus" style="font-size:12px;color:var(--muted)"></div><div id="historyList"></div></aside><aside id="settingsDrawer" aria-label="Opciones"><div class="drawer-head"><strong>Opciones</strong><button id="closeSettings" class="iconbtn" aria-label="Cerrar opciones">×</button></div><strong>Memoria</strong><label for="projectScope" style="display:block;font-size:12px;margin-top:10px;color:var(--muted)">Proyecto activo (vacío = General)</label><input id="projectScope" maxlength="60" list="projectSuggestions" placeholder="General" autocomplete="off" style="width:100%;background:var(--bg);color:var(--txt);border:1px solid var(--edge);border-radius:10px;padding:9px"><datalist id="projectSuggestions"></datalist><p style="color:var(--muted);font-size:12px">Datos que IAchat recordará entre conversaciones.</p><button class="history-item" id="suggestMemories" type="button">✦ Sugerir recuerdos de este chat</button><div id="memorySuggestions"></div><div id="memoryList"></div><button type="button" class="history-item" id="showAutoMemories">Ver recuerdos automáticos recientes</button><div id="autoMemoryLog"></div><form id="memoryForm"><textarea id="memoryInput" rows="2" maxlength="1000" placeholder="Agregar algo para recordar" style="width:100%;background:var(--bg);color:var(--txt);border:1px solid var(--edge);border-radius:10px;padding:10px" required></textarea><button class="history-item" type="submit">+ Guardar recuerdo</button></form><div id="accountAdmin" class="hidden"><hr style="border:0;border-top:1px solid var(--edge)"><strong>Administrar cuentas</strong><div id="accountList"></div><form id="accountForm"><input id="newUsername" placeholder="Nuevo usuario" minlength="3" maxlength="32" required style="width:100%;padding:10px;margin:8px 0;background:var(--bg);color:var(--txt);border:1px solid var(--edge)"><input id="newPassword" type="password" minlength="8" placeholder="Contraseña (mínimo 8 caracteres)" required style="width:100%;padding:10px;background:var(--bg);color:var(--txt);border:1px solid var(--edge)"><button class="history-item" type="submit">+ Agregar cuenta</button></form></div><hr style="border:0;border-top:1px solid var(--edge)"><strong>Mis archivos</strong><p style="font-size:12px;color:var(--muted)">Archivos descargables creados o editados con IAchat.</p><button type="button" class="history-item" id="newWorkspaceFile">+ Crear archivo con IA</button><div id="workspaceFiles"></div><button class="history-item" id="exportData" type="button">↓ Exportar mis conversaciones y memoria</button><button class="history-item" id="logout">Cerrar sesión</button></aside>
+<aside id="drawer"><div class="drawer-head"><strong>Conversaciones</strong><button id="close" class="iconbtn">×</button></div><button class="history-item" id="drawerNew">+ Nueva conversación</button><input id="historySearch" type="search" placeholder="Buscar en mis conversaciones" autocomplete="off" style="width:100%;padding:11px;margin-bottom:10px;background:var(--bg);color:var(--txt);border:1px solid var(--edge);border-radius:11px"><div id="historySearchStatus" style="font-size:12px;color:var(--muted)"></div><button type="button" class="history-item" id="toggleArchived">Ver archivadas</button><div id="historyList"></div></aside><aside id="settingsDrawer" aria-label="Opciones"><div class="drawer-head"><strong>Opciones</strong><button id="closeSettings" class="iconbtn" aria-label="Cerrar opciones">×</button></div><div id="usageLine" class="usage-line"></div><strong>Memoria</strong><label for="projectScope" style="display:block;font-size:12px;margin-top:10px;color:var(--muted)">Proyecto activo (vacío = General)</label><input id="projectScope" maxlength="60" list="projectSuggestions" placeholder="General" autocomplete="off" style="width:100%;background:var(--bg);color:var(--txt);border:1px solid var(--edge);border-radius:10px;padding:9px"><datalist id="projectSuggestions"></datalist><p style="color:var(--muted);font-size:12px">Datos que IAchat recordará entre conversaciones.</p><button class="history-item" id="suggestMemories" type="button">✦ Sugerir recuerdos de este chat</button><div id="memorySuggestions"></div><div id="memoryList"></div><button type="button" class="history-item" id="showAutoMemories">Ver recuerdos automáticos recientes</button><div id="autoMemoryLog"></div><form id="memoryForm"><textarea id="memoryInput" rows="2" maxlength="1000" placeholder="Agregar algo para recordar" style="width:100%;background:var(--bg);color:var(--txt);border:1px solid var(--edge);border-radius:10px;padding:10px" required></textarea><button class="history-item" type="submit">+ Guardar recuerdo</button></form><div id="accountAdmin" class="hidden"><hr style="border:0;border-top:1px solid var(--edge)"><strong>Administrar cuentas</strong><div id="accountList"></div><form id="accountForm"><input id="newUsername" placeholder="Nuevo usuario" minlength="3" maxlength="32" required style="width:100%;padding:10px;margin:8px 0;background:var(--bg);color:var(--txt);border:1px solid var(--edge)"><input id="newPassword" type="password" minlength="8" placeholder="Contraseña (mínimo 8 caracteres)" required style="width:100%;padding:10px;background:var(--bg);color:var(--txt);border:1px solid var(--edge)"><button class="history-item" type="submit">+ Agregar cuenta</button></form><button type="button" class="history-item" id="showAudit">Ver actividad reciente</button><div id="auditLog"></div></div><hr style="border:0;border-top:1px solid var(--edge)"><strong>Mis archivos</strong><p style="font-size:12px;color:var(--muted)">Archivos descargables creados o editados con IAchat.</p><button type="button" class="history-item" id="newWorkspaceFile">+ Crear archivo con IA</button><div id="workspaceFiles"></div><button class="history-item" id="exportData" type="button">↓ Exportar mis conversaciones y memoria</button><button class="history-item" id="deleteAccount" type="button" style="color:#ff9da7">Borrar mi cuenta y mis datos</button><button class="history-item" id="logout">Cerrar sesión</button></aside>
 <div id="login" class="hidden"><form class="loginbox" id="loginForm"><h2>IAchat</h2><p>Tu espacio privado de conversación.</p><a id="googleLogin" href="/auth/google/start" class="hidden" style="display:block;text-align:center;padding:13px;border-radius:12px;background:#fff;color:#222;font-weight:650;text-decoration:none">Continuar con Google</a><p id="legacyLoginLabel" style="font-size:12px">Acceso con contraseña</p><input id="username" autocomplete="username" value="admin" placeholder="Usuario" required><input id="password" type="password" autocomplete="current-password" placeholder="Contraseña" required><button>Entrar</button><span id="loginError"></span></form></div>
 </div>
 <script>
@@ -61,7 +68,6 @@ document.getElementById('projectScope').addEventListener('change',function(){loc
 var messages=document.getElementById('messages'),input=document.getElementById('input'),drawer=document.getElementById('drawer'),settingsDrawer=document.getElementById('settingsDrawer');
 var ids=[];try{ids=JSON.parse(localStorage.getItem('iachat.history.'+(activeUser||'admin'))||'[]');if(!Array.isArray(ids))ids=[]}catch(e){ids=[]}
 function saveIds(){localStorage.setItem('iachat.history.'+(activeUser||'admin'),JSON.stringify(ids.slice(0,80)))}
-async function syncHistory(){var r=await fetch('/api/conversations?project='+encodeURIComponent(activeProject()));if(r.status===401){showLogin();return false}if(!r.ok)throw Error('No se pudo cargar el historial');var d=await r.json();ids=d.conversations||[];saveIds();renderHistory();return true}
 
 /* Markdown is rendered with DOM text nodes, never by injecting model HTML. */
 function inlineMd(parent,value){
@@ -123,7 +129,7 @@ function renderMarkdown(target,value){
  }
 }
 
-function add(role,text,error){document.getElementById('empty')?.remove();var e=document.createElement('div');e.className='msg '+role+(error?' error':'');if(role==='assistant'&&!error)renderMarkdown(e,text);else e.textContent=text;messages.appendChild(e);messages.scrollTop=messages.scrollHeight;return e}
+function add(role,text,error){document.getElementById('empty')?.remove();var e=document.createElement('div');e.className='msg '+role+(error?' error':'');e.dataset.raw=text;if(role==='assistant'&&!error)renderMarkdown(e,text);else e.textContent=text;messages.appendChild(e);messages.scrollTop=messages.scrollHeight;return e}
 function addResponseTiming(node,elapsedMs,completedAt){
   var meta=document.createElement('small');meta.className='response-meta';
   var clock=new Intl.DateTimeFormat('es-AR',{timeZone:'America/Argentina/Buenos_Aires',hour:'2-digit',minute:'2-digit',hour12:false}).format(completedAt);
@@ -149,7 +155,6 @@ function addAssistantMetadata(node,sources,elapsedMs,completedAt){
  if(Number.isFinite(elapsedMs)&&elapsedMs>=0&&!Number.isNaN(when.getTime()))addResponseTiming(node,elapsedMs,when);
 }
 function reset(){clearFileMode();conversationId=null;messages.innerHTML='<div class="empty" id="empty">¿En qué te puedo ayudar?</div>';input.value='';drawer.classList.remove('open');settingsDrawer.classList.remove('open');}
-function renderHistory(){var list=document.getElementById('historyList');list.replaceChildren();ids.forEach(function(item){var wrap=document.createElement('div');wrap.style.cssText='display:flex;align-items:center;gap:4px';var b=document.createElement('button');b.className='history-item';b.style.flex='1';b.textContent=item.title||'Conversación';b.onclick=function(){openConversation(item.id)};var del=document.createElement('button');del.textContent='×';del.title='Borrar conversación';del.setAttribute('aria-label','Borrar conversación');del.style.cssText='background:transparent;padding:10px';del.onclick=async function(){if(!confirm('¿Borrar esta conversación?'))return;var r=await fetch('/api/conversations/'+encodeURIComponent(item.id),{method:'DELETE'});if(r.ok){if(conversationId===item.id)reset();await syncHistory()}};var move=document.createElement('button');move.textContent='⇄';move.title='Mover conversación a otro proyecto';move.setAttribute('aria-label','Mover conversación');move.style.cssText='background:transparent;padding:10px';move.onclick=async function(){var value=prompt('Mover a proyecto (vacío = General)',item.project||'');if(value===null)return;value=value.trim();if(value.length>60||!/^[\p{L}\p{N}_ -]*$/u.test(value)){alert('Nombre de proyecto no válido');return}var resp=await fetch('/api/conversations/'+encodeURIComponent(item.id)+'/project',{method:'PUT',headers:{'content-type':'application/json'},body:JSON.stringify({project:value})});if(resp.ok){if(conversationId===item.id)reset();await syncHistory()}else alert('No se pudo mover la conversación')};wrap.append(b,move,del);list.appendChild(wrap)})}
 var searchTimer, searchSequence=0;
 document.getElementById('historySearch').addEventListener('input',function(){
  var term=this.value.trim(), sequence=++searchSequence;
@@ -163,12 +168,11 @@ document.getElementById('historySearch').addEventListener('input',function(){
    var data=await response.json(), matches=data.matches||[];
    if(sequence!==searchSequence)return;
    var list=document.getElementById('historyList');list.replaceChildren();
-   matches.forEach(function(item){var b=document.createElement('button');b.className='history-item';b.style.whiteSpace='normal';b.textContent=(item.title||'Conversación')+' · '+(item.excerpt||'');b.onclick=function(){openConversation(item.id)};list.appendChild(b)});
+   matches.forEach(function(item){var b=document.createElement('button');b.className='history-item';b.style.whiteSpace='normal';b.textContent=(item.title||'Conversación')+' · '+(item.excerpt||'');b.onclick=function(){openConversation(item.id,item.message_index,term)};list.appendChild(b)});
    document.getElementById('historySearchStatus').textContent=matches.length?(matches.length+' coincidencia'+(matches.length===1?'':'s')):'Sin resultados para esa búsqueda';
   }catch(e){if(sequence===searchSequence)document.getElementById('historySearchStatus').textContent='No se pudo buscar'}
  },280);
 });
-async function openConversation(id){try{var r=await fetch('/api/conversations/'+encodeURIComponent(id));if(r.status===401){showLogin();return}if(!r.ok)throw Error('No se pudo recuperar la conversación');var d=await r.json();conversationId=id;messages.replaceChildren();if(!d.history.length)reset();else d.history.forEach(function(m){var node=add(m.role,m.content);if(m.role==='assistant')addAssistantMetadata(node,m.web_sources,m.elapsed_ms,m.completed_at)});drawer.classList.remove('open')}catch(e){add('assistant',String(e.message||e),true)}}
 async function syncMemories(){var r=await fetch('/api/memories');if(!r.ok)return;var d=await r.json();var box=document.getElementById('memoryList');box.replaceChildren();if(!d.memories.length){var empty=document.createElement('p');empty.textContent='Todavía no hay recuerdos guardados.';empty.style.cssText='color:var(--muted);font-size:13px';box.append(empty)}d.memories.forEach(function(item){var el=document.createElement('div');el.style.cssText='padding:8px 0;border-bottom:1px solid var(--edge)';var txt=document.createElement('div');txt.textContent=(item.project?'['+item.project+'] ':'[General] ')+item.content;txt.style.cssText='white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px';var controls=document.createElement('div');controls.style.cssText='display:flex;gap:8px';var edit=document.createElement('button');edit.textContent='Editar';edit.style.cssText='background:transparent;color:var(--accent)';edit.onclick=async function(){var value=prompt('Editar recuerdo',item.content);if(value===null||!value.trim())return;var q=await fetch('/api/memories/'+encodeURIComponent(item.id),{method:'PUT',headers:{'content-type':'application/json'},body:JSON.stringify({content:value.trim(),project:item.project||''})});if(q.ok)syncMemories()};var del=document.createElement('button');del.textContent='Borrar';del.style.cssText='background:transparent;color:#ff9da7';del.onclick=async function(){if(!confirm('¿Eliminar este recuerdo?'))return;var q=await fetch('/api/memories/'+encodeURIComponent(item.id),{method:'DELETE'});if(q.ok)syncMemories()};var move=document.createElement('button');move.textContent='Proyecto';move.title='Cambiar proyecto del recuerdo';move.style.cssText='background:transparent;color:var(--accent)';move.onclick=async function(){var value=prompt('Proyecto del recuerdo (dejá vacío para General)',item.project||'');if(value===null)return;value=value.trim();if(value.length>60||!/^[\p{L}\p{N}_ -]*$/u.test(value)){alert('Usá un nombre de hasta 60 caracteres, sin símbolos especiales.');return}var q=await fetch('/api/memories/'+encodeURIComponent(item.id),{method:'PUT',headers:{'content-type':'application/json'},body:JSON.stringify({content:item.content,project:value})});if(q.ok)syncMemories();else alert('No se pudo cambiar el proyecto')};controls.append(edit,move,del);el.append(txt,controls);box.append(el)})}
 document.getElementById('showAutoMemories').onclick=async function(){
  var box=document.getElementById('autoMemoryLog');box.replaceChildren();
@@ -195,12 +199,12 @@ document.getElementById('showAutoMemories').onclick=async function(){
  }catch(e){box.textContent=e.message||'Error al cargar el registro'}
 };
 document.getElementById('memoryForm').onsubmit=async function(e){e.preventDefault();var field=document.getElementById('memoryInput');var val=field.value.trim();if(!val)return;var r=await fetch('/api/memories',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({content:val,project:activeProject()})});if(r.ok){field.value='';await syncMemories()}else alert('No se pudo guardar el recuerdo')};
-document.getElementById('suggestMemories').onclick=async function(){var box=document.getElementById('memorySuggestions');box.replaceChildren();if(!conversationId){box.textContent='Primero abrí una conversación.';return}box.textContent='Analizando conversación mediante Router…';try{var r=await fetch('/api/memories/suggest',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({conversation_id:conversationId,project:activeProject()})});if(!r.ok)throw Error('No se pudieron generar sugerencias');var data=await r.json();box.replaceChildren();if(!data.suggestions.length){box.textContent='No encontré nuevos recuerdos para proponer.';return}data.suggestions.forEach(function(item){var wrap=document.createElement('div');wrap.style.cssText='padding:9px;border:1px solid var(--edge);border-radius:10px;margin-bottom:8px';var ta=document.createElement('textarea');ta.value=item;ta.maxLength=250;ta.rows=3;ta.style.cssText='width:100%;background:var(--bg);color:var(--txt);border:1px solid var(--edge);border-radius:8px;padding:6px';var save=document.createElement('button');save.textContent='Guardar recuerdo';save.className='history-item';save.onclick=async function(){var content=ta.value.trim();if(!content)return;var result=await fetch('/api/memories',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({content:content,project:activeProject()})});if(result.ok){wrap.remove();syncMemories()}else alert('No se pudo guardar')};var dismiss=document.createElement('button');dismiss.textContent='Descartar';dismiss.style.cssText='background:transparent;color:var(--muted)';dismiss.onclick=function(){wrap.remove()};wrap.append(ta,save,dismiss);box.append(wrap)})}catch(e){box.textContent=e.message||'Error de sugerencias'}};
+document.getElementById('suggestMemories').onclick=async function(){var box=document.getElementById('memorySuggestions');box.replaceChildren();if(!conversationId){box.textContent='Primero abrí una conversación.';return}box.textContent='Analizando conversación mediante Router…';try{var r=await fetch('/api/memories/suggest',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({conversation_id:conversationId,project:activeProject()})});if(r.status===429){syncUsage();throw Error('Alcanzaste el límite diario de mensajes. Se renueva a las 00:00 UTC.')}if(!r.ok)throw Error('No se pudieron generar sugerencias');var data=await r.json();syncUsage().catch(function(){});box.replaceChildren();if(!data.suggestions.length){box.textContent='No encontré nuevos recuerdos para proponer.';return}data.suggestions.forEach(function(item){var wrap=document.createElement('div');wrap.style.cssText='padding:9px;border:1px solid var(--edge);border-radius:10px;margin-bottom:8px';var ta=document.createElement('textarea');ta.value=item;ta.maxLength=250;ta.rows=3;ta.style.cssText='width:100%;background:var(--bg);color:var(--txt);border:1px solid var(--edge);border-radius:8px;padding:6px';var save=document.createElement('button');save.textContent='Guardar recuerdo';save.className='history-item';save.onclick=async function(){var content=ta.value.trim();if(!content)return;var result=await fetch('/api/memories',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({content:content,project:activeProject()})});if(result.ok){wrap.remove();syncMemories()}else alert('No se pudo guardar')};var dismiss=document.createElement('button');dismiss.textContent='Descartar';dismiss.style.cssText='background:transparent;color:var(--muted)';dismiss.onclick=function(){wrap.remove()};wrap.append(ta,save,dismiss);box.append(wrap)})}catch(e){box.textContent=e.message||'Error de sugerencias'}};
 function showLogin(){document.getElementById('login').classList.remove('hidden');fetch('/auth/status').then(r=>r.json()).then(d=>{document.getElementById('googleLogin').classList.toggle('hidden',!d.google_enabled);document.getElementById('legacyLoginLabel').textContent=d.google_enabled?'Acceso anterior (contraseña)':'Acceso con contraseña'}).catch(()=>{})}
-async function init(){try{var r=await fetch('/auth/status');var d=await r.json();if(!d.authenticated){showLogin();return}activeUser=d.username;ids=[];document.getElementById('accountAdmin').classList.toggle('hidden',!d.admin);if(d.admin)await loadAccounts();if(await syncHistory()&&ids.length)await openConversation(ids[0].id);await syncMemories()}catch(e){showLogin()}}
+async function init(){try{var r=await fetch('/auth/status');var d=await r.json();if(!d.authenticated){showLogin();return}activeUser=d.username;activeOidc=!!d.oidc;ids=[];document.getElementById('accountAdmin').classList.toggle('hidden',!d.admin);if(d.admin)await loadAccounts();if(await syncHistory()&&ids.length)await openConversation(ids[0].id);await syncMemories();syncUsage()}catch(e){showLogin()}}
 document.getElementById('loginForm').onsubmit=async function(e){e.preventDefault();var r=await fetch('/auth/login',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({username:document.getElementById('username').value,password:document.getElementById('password').value})});if(r.ok){document.getElementById('password').value='';document.getElementById('login').classList.add('hidden');init()}else document.getElementById('loginError').textContent='Contraseña incorrecta'};
 document.getElementById('history').onclick=async function(){settingsDrawer.classList.remove('open');await syncHistory();drawer.classList.toggle('open')};
-document.getElementById('settings').onclick=async function(){drawer.classList.remove('open');await syncMemories();await syncWorkspaceFiles();settingsDrawer.classList.toggle('open')};
+document.getElementById('settings').onclick=async function(){drawer.classList.remove('open');await syncMemories();await syncWorkspaceFiles();syncUsage();settingsDrawer.classList.toggle('open')};
 document.getElementById('closeSettings').onclick=function(){settingsDrawer.classList.remove('open')};
 document.getElementById('close').onclick=function(){drawer.classList.remove('open')};
 document.getElementById('new').onclick=reset;document.getElementById('drawerNew').onclick=reset;
@@ -315,10 +319,10 @@ async function submitFileMode(text){
  try{
   var r=await fetch('/api/files/generate',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(payload)});
   var d=await r.json();waiting.remove();
-  if(!r.ok){alert('No se generó el archivo: '+(d.detail||'error HTTP '+r.status));if(r.status===401)showLogin();return}
+  if(!r.ok){if(r.status===429){syncUsage();alert('Alcanzaste el límite diario de mensajes. Se renueva a las 00:00 UTC; los archivos generados y las sugerencias de memoria también cuentan.');return}alert('No se generó el archivo: '+(d.detail||'error HTTP '+r.status));if(r.status===401)showLogin();return}
   add('user',text);var node=add('assistant','Archivo listo: ');
   var link=document.createElement('a');link.href='/api/files/'+encodeURIComponent(d.id)+'/download';link.textContent='↓ '+d.name;link.setAttribute('download',d.name);link.style.color='var(--accent)';node.append(link);
-  input.value='';clearFileMode();syncWorkspaceFiles().catch(function(){});
+  input.value='';clearFileMode();syncWorkspaceFiles().catch(function(){});syncUsage().catch(function(){});
  }catch(err){if(waiting.isConnected)waiting.remove();alert('No se pudo generar el archivo. Podés reintentar.')}
 }
 
@@ -332,13 +336,221 @@ var stage='reading_files';var accepted=false;try{payload.attachments=await Promi
   var cached=await cacheSelectedFile(f);
   if(!cached.ok)throw new Error('file_read_failed_reselect');
   return {name:f.name,content_base64:cached.data};
-}));stage='sending_request';var r=await fetch('/api/chat',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(payload)});var raw=await r.text(),d;try{d=JSON.parse(raw)}catch(_){d={detail:'El servidor respondió con un error no válido.'}}waiting.remove();if(!r.ok){var detail=typeof d.detail==='string'?d.detail:'No se pudo procesar el adjunto';alert('No se envió el mensaje (HTTP '+r.status+'): '+detail+'. Podés reintentar.');if(r.status===401)showLogin();return}if(!d||typeof d.answer!=='string'||!d.conversation_id){alert('El servidor devolvió una respuesta incompleta. Conservamos tu mensaje para reintentar.');return}accepted=true;var sent=add('user',text);payload.attachments.forEach(function(a,i){var f=files[i],ext=f.name.toLowerCase();if(/\.(jpg|jpeg|png|webp)$/.test(ext)){var img=document.createElement('img');img.className='sent-image';img.alt='Imagen adjunta: '+f.name;img.src='data:'+(ext.endsWith('.png')?'image/png':ext.endsWith('.webp')?'image/webp':'image/jpeg')+';base64,'+a.content_base64;sent.appendChild(img)}else{var note=document.createElement('div');note.className='sent-file';note.textContent='📄 '+f.name;sent.appendChild(note)}});input.value='';selectedFiles=[];fileInput.value='';imageInput.value='';showSelectedAttachments();conversationId=d.conversation_id;ids=ids.filter(function(x){return x.id!==conversationId});ids.unshift({id:conversationId,title:text.slice(0,55),project:activeProject()});saveIds();syncHistory().catch(function(){});var responseNode=add('assistant',d.answer);
+}));stage='sending_request';var r=await fetch('/api/chat',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(payload)});var raw=await r.text(),d;try{d=JSON.parse(raw)}catch(_){d={detail:'El servidor respondió con un error no válido.'}}waiting.remove();if(!r.ok){var detail=typeof d.detail==='string'?d.detail:'No se pudo procesar el adjunto';if(r.status===429&&detail==='daily_limit_reached'){syncUsage();alert('Alcanzaste el límite diario de mensajes. Se renueva a las 00:00 UTC; podés pedirle al administrador que lo amplíe.');return}alert('No se envió el mensaje (HTTP '+r.status+'): '+detail+'. Podés reintentar.');if(r.status===401)showLogin();return}if(!d||typeof d.answer!=='string'||!d.conversation_id){alert('El servidor devolvió una respuesta incompleta. Conservamos tu mensaje para reintentar.');return}accepted=true;var sent=add('user',text);payload.attachments.forEach(function(a,i){var f=files[i],ext=f.name.toLowerCase();if(/\.(jpg|jpeg|png|webp)$/.test(ext)){var img=document.createElement('img');img.className='sent-image';img.alt='Imagen adjunta: '+f.name;img.src='data:'+(ext.endsWith('.png')?'image/png':ext.endsWith('.webp')?'image/webp':'image/jpeg')+';base64,'+a.content_base64;sent.appendChild(img)}else{var note=document.createElement('div');note.className='sent-file';note.textContent='📄 '+f.name;sent.appendChild(note)}});input.value='';selectedFiles=[];fileInput.value='';imageInput.value='';showSelectedAttachments();conversationId=d.conversation_id;ids=ids.filter(function(x){return x.id!==conversationId});ids.unshift({id:conversationId,title:text.slice(0,55),project:activeProject()});saveIds();syncHistory().catch(function(){});var responseNode=add('assistant',d.answer);
 var lastMessage=Array.isArray(d.history)?d.history[d.history.length-1]:{};
 addAssistantMetadata(responseNode,lastMessage.web_sources||d.web_sources,
  Number.isFinite(lastMessage.elapsed_ms)?lastMessage.elapsed_ms:performance.now()-requestStartedAt,
- lastMessage.completed_at||new Date().toISOString())}
+ lastMessage.completed_at||new Date().toISOString());refreshMessageActions();syncUsage().catch(function(){})}
 catch(err){if(waiting.isConnected)waiting.remove();if(accepted){console.error('IAchat display failure after successful send',err);alert('El mensaje se envió, pero hubo un problema al actualizar la pantalla. Recargá la conversación antes de reintentar para evitar duplicados.');return}var reason=err&&err.name==='TypeError'?'No se pudo completar la solicitud HTTP. Puede ser un problema de conexión, proxy o límite de carga.':err&&err.name==='AbortError'?'La solicitud fue interrumpida.':'Error inesperado al preparar o enviar el mensaje.';console.error('IAchat upload failure',stage,err);alert((stage==='reading_files'?'No se pudo leer el archivo. Quitá el adjunto y volvé a seleccionarlo desde Imágenes o Documentos. ':reason)+' El texto sigue disponible para reintentar.')}finally{busy=false}};
 input.addEventListener('keydown',function(e){if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();document.getElementById('form').requestSubmit()}});
+/* --- Controles de conversación, mensajes, cuota y cuenta --- */
+var showArchived=false,activeOidc=false;
+async function syncHistory(){
+ var r=await fetch('/api/conversations?project='+encodeURIComponent(activeProject())+'&archived='+(showArchived?'1':'0'));
+ if(r.status===401){showLogin();return false}
+ if(!r.ok)throw Error('No se pudo cargar el historial');
+ var d=await r.json();ids=d.conversations||[];saveIds();renderHistory();return true
+}
+function renderHistory(){
+ var list=document.getElementById('historyList');list.replaceChildren();
+ ids.forEach(function(item){
+  var wrap=document.createElement('div');wrap.style.cssText='display:flex;align-items:center;gap:4px';
+  var b=document.createElement('button');b.className='history-item';b.style.flex='1';
+  if(item.pinned){var pin=document.createElement('span');pin.className='pin';pin.textContent='📌';b.append(pin)}
+  var label=document.createElement('span');label.textContent=item.title||'Conversación';b.append(label);
+  b.onclick=function(){openConversation(item.id)};
+  var more=document.createElement('button');more.type='button';more.textContent='⋯';
+  more.title='Opciones de la conversación';more.setAttribute('aria-label','Opciones de '+(item.title||'la conversación'));
+  more.style.cssText='background:transparent;padding:10px';
+  more.onclick=function(e){e.stopPropagation();openConvMenu(item,more)};
+  wrap.append(b,more);list.appendChild(wrap)
+ })
+}
+async function openConversation(id,highlightIndex,term){
+ try{
+  var r=await fetch('/api/conversations/'+encodeURIComponent(id));
+  if(r.status===401){showLogin();return}
+  if(!r.ok)throw Error('No se pudo recuperar la conversación');
+  var d=await r.json();conversationId=id;messages.replaceChildren();
+  if(!d.history.length)reset();else d.history.forEach(function(m){var node=add(m.role,m.content);if(m.role==='assistant')addAssistantMetadata(node,m.web_sources,m.elapsed_ms,m.completed_at)});
+  refreshMessageActions();drawer.classList.remove('open');
+  if(Number.isInteger(highlightIndex))highlightMessage(highlightIndex)
+ }catch(e){add('assistant',String(e.message||e),true)}
+}
+function highlightMessage(index){
+ var node=messages.children[index];
+ if(!node||!node.classList)return;
+ node.classList.add('highlight');node.scrollIntoView({block:'center'});
+ setTimeout(function(){node.classList.remove('highlight')},2600)
+}
+function closeConvMenu(){var menu=document.getElementById('convMenu');if(menu)menu.remove();document.removeEventListener('click',convMenuOutside,false)}
+function convMenuOutside(e){var menu=document.getElementById('convMenu');if(menu&&!menu.contains(e.target))closeConvMenu()}
+function menuButton(menu,label,action,danger){
+ var b=document.createElement('button');b.type='button';b.textContent=label;
+ if(danger)b.style.color='#ff9da7';
+ b.onclick=function(){closeConvMenu();action()};menu.append(b)
+}
+function openConvMenu(item,anchor){
+ closeConvMenu();
+ var menu=document.createElement('div');menu.id='convMenu';menu.className='conv-menu';document.body.append(menu);
+ menuButton(menu,'Renombrar',function(){renameConversation(item)});
+ menuButton(menu,item.pinned?'Soltar':'Fijar arriba',function(){setConversationFlag(item,'pinned',!item.pinned)});
+ menuButton(menu,item.archived?'Desarchivar':'Archivar',function(){setConversationFlag(item,'archived',!item.archived)});
+ menuButton(menu,'Compartir enlace…',function(){manageShare(item)});
+ menuButton(menu,'Exportar PDF',function(){exportConversation(item,'pdf')});
+ menuButton(menu,'Exportar Markdown',function(){exportConversation(item,'md')});
+ menuButton(menu,'Mover a proyecto…',function(){moveConversation(item)});
+ menuButton(menu,'Borrar',function(){removeConversation(item)},true);
+ var rect=anchor.getBoundingClientRect(),top=rect.bottom+4;
+ if(top+menu.offsetHeight>window.innerHeight-8)top=Math.max(8,rect.top-menu.offsetHeight-4);
+ menu.style.top=top+'px';
+ menu.style.left=Math.max(8,Math.min(rect.left,window.innerWidth-menu.offsetWidth-8))+'px';
+ setTimeout(function(){document.addEventListener('click',convMenuOutside,false)},0)
+}
+function renameConversation(item){
+ var value=prompt('Nuevo título (máximo 80 caracteres)',item.title||'');
+ if(value===null)return;value=value.trim();
+ if(!value)return;
+ if(value.length>80){alert('El título no puede superar 80 caracteres');return}
+ fetch('/api/conversations/'+encodeURIComponent(item.id)+'/title',{method:'PUT',headers:{'content-type':'application/json'},body:JSON.stringify({title:value})}).then(function(r){if(r.ok)syncHistory();else alert('No se pudo renombrar la conversación')})
+}
+async function setConversationFlag(item,flag,value){
+ var r=await fetch('/api/conversations/'+encodeURIComponent(item.id)+'/'+flag+'?value='+(value?'true':'false'),{method:'PUT'});
+ if(!r.ok){alert('No se pudo actualizar la conversación');return}
+ if(flag==='archived'&&value&&conversationId===item.id&&!showArchived)reset();
+ await syncHistory()
+}
+function exportConversation(item,fmt){
+ var link=document.createElement('a');link.href='/api/conversations/'+encodeURIComponent(item.id)+'/export?format='+fmt;
+ link.rel='noopener';document.body.append(link);link.click();link.remove()
+}
+async function removeConversation(item){
+ if(!confirm('¿Borrar esta conversación?'))return;
+ var r=await fetch('/api/conversations/'+encodeURIComponent(item.id),{method:'DELETE'});
+ if(r.ok){if(conversationId===item.id)reset();await syncHistory()}else alert('No se pudo borrar la conversación')
+}
+function moveConversation(item){
+ var value=prompt('Mover a proyecto (vacío = General)',item.project||'');
+ if(value===null)return;value=value.trim();
+ if(value.length>60||value.indexOf('\n')>=0){alert('Nombre de proyecto no válido');return}
+ fetch('/api/conversations/'+encodeURIComponent(item.id)+'/project',{method:'PUT',headers:{'content-type':'application/json'},body:JSON.stringify({project:value})}).then(function(r){if(r.ok)syncHistory();else alert('No se pudo mover la conversación')})
+}
+async function manageShare(item){
+ try{
+  var listed=await (await fetch('/api/conversations/'+encodeURIComponent(item.id)+'/shares')).json();
+  var active=listed.shares||[];
+  if(active.length){
+   var when=new Date(active[0].expires_at*1000).toLocaleString();
+   if(!confirm('Hay un enlace activo que vence el '+when+'. ¿Querés revocarlo?'))return;
+   var revoked=await fetch('/api/shares/'+encodeURIComponent(active[0].token),{method:'DELETE'});
+   if(revoked.ok)alert('Enlace revocado');else alert('No se pudo revocar el enlace');
+   return
+  }
+  var days=prompt('Días de validez del enlace de sólo lectura (1 a 30)','7');
+  if(days===null)return;days=parseInt(days,10);
+  if(!(days>=1&&days<=30)){alert('Usá un número entre 1 y 30');return}
+  var r=await fetch('/api/conversations/'+encodeURIComponent(item.id)+'/share',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({days:days})});
+  if(!r.ok){alert('No se pudo crear el enlace');return}
+  var data=await r.json(),url=location.origin+'/share/'+data.token;
+  try{await navigator.clipboard.writeText(url)}catch(e){}
+  prompt('Enlace de sólo lectura (copiado al portapapeles):',url)
+ }catch(e){alert('No se pudo gestionar el enlace')}
+}
+function copyText(text){
+ if(navigator.clipboard&&navigator.clipboard.writeText)return navigator.clipboard.writeText(text).catch(function(){});
+ var area=document.createElement('textarea');area.value=text;area.style.cssText='position:fixed;left:-9999px';
+ document.body.append(area);area.select();try{document.execCommand('copy')}catch(e){}area.remove();return Promise.resolve()
+}
+function addAction(node,label,action){
+ var bar=node.querySelector('.msg-actions');
+ if(!bar){bar=document.createElement('div');bar.className='msg-actions';node.append(bar)}
+ var button=document.createElement('button');button.type='button';button.textContent=label;button.onclick=action;bar.append(button)
+}
+function refreshMessageActions(){
+ Array.from(messages.querySelectorAll('.msg-actions')).forEach(function(n){n.remove()});
+ var nodes=Array.from(messages.querySelectorAll('.msg'));
+ nodes.forEach(function(node){
+  if(!node.classList.contains('assistant')||!node.dataset.raw)return;
+  addAction(node,'Copiar',function(){copyText(node.dataset.raw);var self=this;self.textContent='Copiado';setTimeout(function(){self.textContent='Copiar'},1400)})
+ });
+ var last=nodes[nodes.length-1];
+ if(last&&last.classList.contains('assistant')){
+  addAction(last,'Regenerar',function(){regenerateLast(last)});
+  for(var i=nodes.length-2;i>=0;i--){
+   if(nodes[i].classList.contains('user')&&nodes[i].dataset.raw){var userNode=nodes[i];addAction(userNode,'Editar y reenviar',function(){editLastUser(userNode)});break}
+  }
+ }
+}
+async function regenerateLast(node){
+ if(busy||!conversationId)return;
+ busy=true;var previous=node.dataset.raw||'';node.classList.add('waiting');node.replaceChildren();node.textContent='Regenerando…';
+ try{
+  var r=await fetch('/api/chat',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({conversation_id:conversationId,regenerate:true,project:activeProject()})});
+  var d=await r.json();
+  if(!r.ok)throw Error(r.status===429?'Límite diario alcanzado':(d.detail||'No se pudo regenerar'));
+  node.classList.remove('waiting');node.dataset.raw=d.answer;node.replaceChildren();renderMarkdown(node,d.answer);
+  var last=Array.isArray(d.history)?d.history[d.history.length-1]:{};
+  addAssistantMetadata(node,last.web_sources,last.elapsed_ms,last.completed_at);
+  refreshMessageActions();syncUsage().catch(function(){})
+ }catch(err){
+  node.classList.remove('waiting');node.dataset.raw=previous;node.replaceChildren();renderMarkdown(node,previous);refreshMessageActions();
+  alert(err.message||'No se pudo regenerar')
+ }finally{busy=false}
+}
+async function editLastUser(node){
+ if(busy||!conversationId)return;
+ var current=node.dataset.raw||'';
+ var value=prompt('Editar el último mensaje. También se reemplazará su respuesta.',current);
+ if(value===null)return;value=value.trim();
+ if(!value||value===current)return;
+ busy=true;
+ try{
+  var r=await fetch('/api/chat',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({conversation_id:conversationId,edit_last:true,text:value,project:activeProject()})});
+  var d=await r.json();
+  if(!r.ok)throw Error(r.status===429?'Límite diario alcanzado':(d.detail||'No se pudo editar'));
+  await openConversation(conversationId);syncHistory().catch(function(){});syncUsage()
+ }catch(err){alert(err.message||'No se pudo editar')}finally{busy=false}
+}
+async function syncUsage(){
+ try{
+  var r=await fetch('/api/usage');if(!r.ok)return;
+  var d=await r.json(),line=document.getElementById('usageLine');if(!line)return;
+  if(d.limit)line.textContent='Turnos hoy: '+d.used+' de '+d.limit+(d.remaining===0?' · límite alcanzado':'');
+  else line.textContent='Turnos hoy: '+d.used+' · sin límite diario'
+ }catch(e){}
+}
+document.getElementById('toggleArchived').onclick=function(){
+ showArchived=!showArchived;
+ this.textContent=showArchived?'Ver activas':'Ver archivadas';
+ syncHistory().catch(function(){})
+};
+document.getElementById('showAudit').onclick=async function(){
+ var box=document.getElementById('auditLog');box.textContent='Cargando…';
+ try{
+  var r=await fetch('/api/audit?limit=50');
+  if(!r.ok)throw Error('No se pudo leer la actividad');
+  var events=(await r.json()).events||[];box.replaceChildren();
+  if(!events.length){box.textContent='Sin actividad registrada.';return}
+  events.forEach(function(event){
+   var row=document.createElement('div');row.style.cssText='font-size:12px;padding:6px 0;border-bottom:1px solid var(--edge)';
+   var when=event.created_at?new Date(event.created_at*1000).toLocaleString():'';
+   row.textContent=when+' · '+event.owner+' · '+event.action+(event.detail?' · '+event.detail:'');
+   box.append(row)
+  })
+ }catch(e){box.textContent=e.message||'Error al cargar la actividad'}
+};
+document.getElementById('deleteAccount').onclick=async function(){
+ var value=prompt('Esto borra TODAS tus conversaciones, recuerdos, archivos y tu cuenta. Escribí tu usuario para confirmar:');
+ if(value===null)return;
+ if(value.trim().toLowerCase()!==String(activeUser||'').toLowerCase()){alert('El nombre no coincide. No se borró nada.');return}
+ var password='';
+ if(!activeOidc){password=prompt('Contraseña actual')||'';if(!password)return}
+ if(!confirm('Última confirmación: la cuenta y sus datos se eliminarán definitivamente.'))return;
+ var r=await fetch('/api/account/delete',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({confirm:value.trim(),password:password})});
+ if(r.ok){alert('Tu cuenta y tus datos fueron eliminados.');window.location.reload();return}
+ var d={};try{d=await r.json()}catch(e){}
+ alert(d.detail||'No se pudo borrar la cuenta')
+};
 init();if('serviceWorker' in navigator)navigator.serviceWorker.register('/sw.js');
 </script></body></html>"""
 

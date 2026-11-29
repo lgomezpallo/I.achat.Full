@@ -43,6 +43,14 @@ Primero se ejecutan `pytest` y `compileall`. Sólo tras aprobar las pruebas y ex
 
 El instalador respalda archivos antes de reemplazarlos, preserva `.git`, `.venv` y archivos SQLite, actualiza dependencias, reinicia el servicio y comprueba `/health`. Si falla intenta revertir. **Esto todavía requiere una prueba real**; no equivale a una garantía absoluta de rollback de base de datos o migraciones de esquema.
 
+## Cuota diaria de turnos
+
+Sin configuración adicional, IAchat permite 150 turnos que llegan a un modelo por usuario y día UTC. Para otro valor, definir `IACHAT_DAILY_TURN_LIMIT` en el entorno que carga el servicio (el mismo archivo o unit que ya provee `IACHAT_BACKEND`); `0` desactiva el límite. El contador se guarda en SQLite y no se reinicia al reiniciar el servicio. Cuentan igual los turnos de chat, la generación y edición de archivos, las sugerencias de memoria y los registros estructurados. Al agotarse, la API responde `429 daily_limit_reached`; `GET /api/usage` informa consumo y resto.
+
+## Enlaces compartidos
+
+Los enlaces creados con `POST /api/conversations/{id}/share` son públicos durante su vigencia. La página `/share/{token}` no requiere sesión ni pasa por Router, y sirve el contenido escapado con `Cache-Control: no-store`. No publicar enlaces de conversaciones sensibles; se revocan desde la API o borrando la conversación.
+
 ## Advertencias
 
 - No poner credenciales en `git remote`, commits, tickets o mensajes de chat.

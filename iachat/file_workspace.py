@@ -112,3 +112,10 @@ class FileWorkspace:
             )
             self._db.commit()
         return bool(cursor.rowcount)
+
+    def delete_all(self, owner: str) -> int:
+        """Remove every workspace file of an account being deleted."""
+        with self._lock:
+            cursor = self._db.execute("DELETE FROM workspace_files WHERE owner=?", (owner,))
+            self._db.commit()
+            return int(cursor.rowcount)

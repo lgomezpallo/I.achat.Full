@@ -78,6 +78,11 @@ class StructuredStore:
             db.execute("CREATE INDEX IF NOT EXISTS idx_structured_records_owner ON structured_records(owner,collection_id,created_at)")
     def connect(self):
         return sqlite3.connect(self.path, timeout=20)
+    def delete_all(self, owner):
+        """Remove every structured collection and record of a deleted account."""
+        with self.lock, self.connect() as db:
+            db.execute("DELETE FROM structured_records WHERE owner=?", (owner,))
+            db.execute("DELETE FROM structured_collections WHERE owner=?", (owner,))
     def collections(self, owner):
         with self.lock, self.connect() as db:
             rows = db.execute("SELECT id,name,fields_json,export_file_id FROM structured_collections WHERE owner=? ORDER BY updated_at DESC", (owner,)).fetchall()
