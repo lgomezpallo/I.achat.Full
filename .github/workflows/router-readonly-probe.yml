@@ -110,7 +110,12 @@ jobs:
           print("ROUTER_CREDENTIALS_LOADED=" + ",".join(present))
           print("ROUTER_CREDENTIALS_NOT_LOADED=" + ",".join(missing))
           PYCRED
+          # Nombres de TODAS las credenciales presentes en el entorno del
+          # proceso, sin limitarse a las del archivo: así se ven las claves
+          # cargadas por otra vía. Sólo nombres; nunca valores.
+            echo "ROUTER_PROC_CREDENTIAL_NAMES=$(sudo -n tr '\\0' '\\n' < "/proc/$rpid/environ" | grep -oE '^[A-Za-z0-9_]*(API_KEY|API_TOKEN|_TOKEN|_KEY|CLOUDFLARE_[A-Z_]+)' | sort -u | paste -sd, - || true)"
           fi
+          echo "ROUTER_ETC_ROUTER_FILES=$(sudo -n find /etc -maxdepth 2 -iname '*router*' 2>/dev/null | paste -sd, - || true)"
           echo "ROUTER_CATALOG_HTTP=$(curl -s -o /tmp/router-catalog.json -w '%{http_code}' --max-time 5 http://127.0.0.1:8010/catalog || true)"
           echo "ROUTER_CATALOG=$(head -c 900 /tmp/router-catalog.json 2>/dev/null | tr '\n\r' '  ' || true)"
           echo "ROUTER_UNIT_USER=$(systemctl show router -p User --value 2>/dev/null || true)"
@@ -219,6 +224,14 @@ jobs:
           providers = data.get("providers") or []
           print(",".join("%s(%d)" % (p.get("id", "?"), len(p.get("models") or [])) for p in providers))
           PYCAT
+          python3 - <<'PYFLAGS' | sed 's/^/ROUTER_CATALOG_FLAG=/'
+          import json
+          data = json.load(open("/tmp/router-catalog.json"))
+          for p in data.get("providers") or []:
+              flags = {k: v for k, v in p.items()
+                       if k not in ("models", "aliases") and not isinstance(v, (list, dict))}
+              print(str(p.get("id")) + " " + json.dumps(flags, sort_keys=True)[:300])
+          PYFLAGS
           # Auth contract only: an invalid body must be rejected before any model
           # runs. The IAchat token is read as root and never printed or passed as
           # an argument, so it cannot leak into the job log or process list.
