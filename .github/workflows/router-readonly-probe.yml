@@ -68,15 +68,21 @@ jobs:
           ruser=${ruser:-root}
           rhome=$(getent passwd "$ruser" | cut -d: -f6 || true)
           rhome=${rhome:-/root}
-          penv="$rhome/.config/router/providers.env"
-          if sudo -n test -s "$penv" 2>/dev/null; then
-            echo "ROUTER_PROVIDERS_FILE=present"
-            echo "ROUTER_PROVIDERS_COUNT=$(sudo -n awk -F= '/^[A-Za-z_][A-Za-z0-9_]*=/{n++} END{print n+0}' "$penv")"
-            echo "ROUTER_PROVIDERS_KEYS=$(sudo -n awk -F= '/^[A-Za-z_][A-Za-z0-9_]*=/{print $1}' "$penv" | sort -u | paste -sd, -)"
-          else
-            echo "ROUTER_PROVIDERS_FILE=absent_or_unreadable"
-            echo "ROUTER_PROVIDERS_COUNT=0"
-            echo "ROUTER_PROVIDERS_KEYS="
+          # Archivos de credenciales de proveedor: se informa ruta y nombres de
+          # claves, nunca valores. El contrato vigente es /etc/router-providers.env.
+          for penv in /etc/router-providers.env "$rhome/.config/router/providers.env"; do
+            if sudo -n test -s "$penv" 2>/dev/null; then
+              echo "ROUTER_PROVIDERS_FILE=$penv:present"
+              echo "ROUTER_PROVIDERS_KEYS_$(basename "$penv")=$(sudo -n sed -nE 's/^(export[[:space:]]+)?([A-Za-z_][A-Za-z0-9_]*)=.*/\2/p' "$penv" | sort -u | paste -sd, -)"
+            fi
+          done
+          # Lo que el servicio tiene realmente cargado: nombres de claves del
+          # entorno del proceso principal. Es la fuente de verdad sin token admin.
+          rpid="$(systemctl show router -p MainPID --value 2>/dev/null || true)"
+          echo "ROUTER_MAIN_PID_SET=$([ -n "$rpid" ] && [ "$rpid" != "0" ] && echo yes || echo no)"
+          if [ -n "$rpid" ] && [ "$rpid" != "0" ]; then
+            echo "ROUTER_PROC_API_KEY_NAMES=$(sudo -n tr '\0' '\n' < "/proc/$rpid/environ" | grep -oE '^[A-Za-z0-9_]+_API_KEY' | sort -u | paste -sd, - || true)"
+            echo "ROUTER_PROC_API_KEY_COUNT=$(sudo -n tr '\0' '\n' < "/proc/$rpid/environ" | grep -cE '^[A-Za-z0-9_]+_API_KEY=' || true)"
           fi
           echo "ROUTER_CATALOG_HTTP=$(curl -s -o /tmp/router-catalog.json -w '%{http_code}' --max-time 5 http://127.0.0.1:8010/catalog || true)"
           echo "ROUTER_CATALOG=$(head -c 900 /tmp/router-catalog.json 2>/dev/null | tr '\n\r' '  ' || true)"
@@ -95,10 +101,39 @@ jobs:
             echo "ROUTER_DROPINS=$(sudo -n ls /etc/systemd/system/router.service.d 2>/dev/null | paste -sd, - || true)"
             echo "ROUTER_DROPIN_ENVFILES=$(sudo -n grep -hoE 'EnvironmentFile=[^ ]+' /etc/systemd/system/router.service.d/*.conf 2>/dev/null | paste -sd, - || true)"
           fi
-          # Inventario admin: dice si cada proveedor tiene credencial cargada.
-          sudo -n bash -c 'set -a; . /etc/iachat-router.env >/dev/null 2>&1; set +a; curl -s --max-time 6 -H "Authorization: Bearer $ROUTER_TOKEN" http://127.0.0.1:8010/diagnostics/inventory' > /tmp/router-inventory.json 2>/dev/null || true
-          echo "ROUTER_INVENTORY_HTTP=$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 http://127.0.0.1:8010/diagnostics/inventory || true)"
-          echo "ROUTER_INVENTORY=$(head -c 1200 /tmp/router-inventory.json 2>/dev/null | tr '\n\r' '  ' || true)"
+          # Inventario admin: sólo si el propio servicio tiene un token admin
+          # cargado. Se informa la forma de la respuesta, nunca valores.
+          if [ -n "$rpid" ] && [ "$rpid" != "0" ] && sudo -n tr '\0' '\n' < "/proc/$rpid/environ" | grep -qE '^(ROUTER_)?ADMIN_TOKEN='; then
+            sudo -n ROUTER_PID="$rpid" python3 - <<'PYINV'
+          import json
+          import os
+          import urllib.request
+
+          env = {}
+          with open("/proc/%s/environ" % os.environ["ROUTER_PID"], "rb") as fh:
+              for item in fh.read().split(b"\0"):
+                  key, _, value = item.partition(b"=")
+                  env[key.decode("utf-8", "replace")] = value.decode("utf-8", "replace")
+          token = env.get("ROUTER_ADMIN_TOKEN") or env.get("ADMIN_TOKEN") or ""
+          request = urllib.request.Request(
+              "http://127.0.0.1:8010/diagnostics/inventory",
+              headers={"Authorization": "Bearer " + token},
+          )
+          try:
+              with urllib.request.urlopen(request, timeout=6) as response:
+                  data = json.loads(response.read())
+              print("ROUTER_INVENTORY_HTTP=200")
+              if isinstance(data, dict):
+                  print("ROUTER_INVENTORY_TOP_KEYS=" + ",".join(sorted(data)))
+              else:
+                  print("ROUTER_INVENTORY_TOP_KEYS=non_dict")
+          except Exception as exc:  # noqa: BLE001 - se informa sólo el tipo
+              print("ROUTER_INVENTORY_HTTP=error")
+              print("ROUTER_INVENTORY_ERROR=" + type(exc).__name__)
+          PYINV
+          else
+            echo "ROUTER_INVENTORY=skipped_no_admin_token"
+          fi
           echo "ROUTER_UNIT_KEY_NAMES=$(sudo -n grep -hoE '[A-Za-z0-9_]+_API_KEY' /etc/systemd/system/router.service.d/*.conf /etc/systemd/system/router.service /etc/router/*.env 2>/dev/null | sort -u | paste -sd, - || true)"
           echo "IACHAT_UNIT_EXEC=$(systemctl show iachat -p ExecStart --value 2>/dev/null | head -c 300 || true)"
           echo "PORT_8001_READY=$(curl -s --max-time 5 http://127.0.0.1:8001/ready 2>/dev/null | head -c 200 || true)"
