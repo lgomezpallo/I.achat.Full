@@ -81,8 +81,35 @@ jobs:
           rpid="$(systemctl show router -p MainPID --value 2>/dev/null || true)"
           echo "ROUTER_MAIN_PID_SET=$([ -n "$rpid" ] && [ "$rpid" != "0" ] && echo yes || echo no)"
           if [ -n "$rpid" ] && [ "$rpid" != "0" ]; then
-            echo "ROUTER_PROC_API_KEY_NAMES=$(sudo -n tr '\0' '\n' < "/proc/$rpid/environ" | grep -oE '^[A-Za-z0-9_]+_API_KEY' | sort -u | paste -sd, - || true)"
-            echo "ROUTER_PROC_API_KEY_COUNT=$(sudo -n tr '\0' '\n' < "/proc/$rpid/environ" | grep -cE '^[A-Za-z0-9_]+_API_KEY=' || true)"
+            # Cruza lo configurado con lo realmente cargado en el proceso.
+            # Compara nombres de variables; ningún valor sale del host.
+            sudo -n ROUTER_PID="$rpid" ROUTER_PROVIDERS_FILE=/etc/router-providers.env python3 - <<'PYCRED'
+          import os
+          from pathlib import Path
+
+          names = []
+          path = Path(os.environ["ROUTER_PROVIDERS_FILE"])
+          if path.is_file():
+              for raw in path.read_text().splitlines():
+                  line = raw.strip()
+                  if line.startswith("export "):
+                      line = line[7:]
+                  key, sep, _ = line.partition("=")
+                  key = key.strip()
+                  if sep and key and all(c.isalnum() or c == "_" for c in key):
+                      names.append(key)
+          loaded = set()
+          with open("/proc/%s/environ" % os.environ["ROUTER_PID"], "rb") as fh:
+              for item in fh.read().split(b"\0"):
+                  key, sep, _ = item.partition(b"=")
+                  if sep:
+                      loaded.add(key.decode("utf-8", "replace"))
+          present = sorted(n for n in names if n in loaded)
+          missing = sorted(n for n in names if n not in loaded)
+          print("ROUTER_CREDENTIALS_CONFIGURED=" + ",".join(sorted(names)))
+          print("ROUTER_CREDENTIALS_LOADED=" + ",".join(present))
+          print("ROUTER_CREDENTIALS_NOT_LOADED=" + ",".join(missing))
+          PYCRED
           fi
           echo "ROUTER_CATALOG_HTTP=$(curl -s -o /tmp/router-catalog.json -w '%{http_code}' --max-time 5 http://127.0.0.1:8010/catalog || true)"
           echo "ROUTER_CATALOG=$(head -c 900 /tmp/router-catalog.json 2>/dev/null | tr '\n\r' '  ' || true)"
