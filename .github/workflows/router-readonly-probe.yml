@@ -113,9 +113,23 @@ jobs:
           # Nombres de TODAS las credenciales presentes en el entorno del
           # proceso, sin limitarse a las del archivo: así se ven las claves
           # cargadas por otra vía. Sólo nombres; nunca valores.
-            echo "ROUTER_PROC_CREDENTIAL_NAMES=$(sudo -n tr '\\0' '\\n' < "/proc/$rpid/environ" | grep -oE '^[A-Za-z0-9_]*(API_KEY|API_TOKEN|_TOKEN|_KEY|CLOUDFLARE_[A-Z_]+)' | sort -u | paste -sd, - || true)"
+            sudo -n ROUTER_PID="$rpid" python3 - <<'PYALL'
+          import os
+
+          with open("/proc/%s/environ" % os.environ["ROUTER_PID"], "rb") as fh:
+              names = sorted({item.partition(b"=")[0].decode("utf-8", "replace")
+                              for item in fh.read().split(b"\0") if b"=" in item})
+          creds = [n for n in names
+                   if n.endswith(("_KEY", "_TOKEN")) or "API_" in n or n.startswith("CLOUDFLARE_")]
+          print("ROUTER_PROC_CREDENTIAL_NAMES=" + ",".join(creds))
+          print("ROUTER_PROC_ENV_COUNT=" + str(len(names)))
+          PYALL
           fi
           echo "ROUTER_ETC_ROUTER_FILES=$(sudo -n find /etc -maxdepth 2 -iname '*router*' 2>/dev/null | paste -sd, - || true)"
+          # Otros archivos de entorno del Router: sólo nombres de claves.
+          for renv in $(sudo -n find /etc -maxdepth 1 -name 'router*.env*' 2>/dev/null); do
+            echo "ROUTER_ENVFILE_$(basename "$renv")_KEYS=$(sudo -n sed -nE 's/^(export[[:space:]]+)?([A-Za-z_][A-Za-z0-9_]*)=.*/\2/p' "$renv" | sort -u | paste -sd, - || true)"
+          done
           echo "ROUTER_CATALOG_HTTP=$(curl -s -o /tmp/router-catalog.json -w '%{http_code}' --max-time 5 http://127.0.0.1:8010/catalog || true)"
           echo "ROUTER_CATALOG=$(head -c 900 /tmp/router-catalog.json 2>/dev/null | tr '\n\r' '  ' || true)"
           echo "ROUTER_UNIT_USER=$(systemctl show router -p User --value 2>/dev/null || true)"
