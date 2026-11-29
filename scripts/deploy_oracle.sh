@@ -107,9 +107,14 @@ rollback() {
   exit "$status"
 }
 trap rollback EXIT
-test -f "$archive"
-test -d "$app/.venv"
-test -d "$app/.git"
+# Fail with a cause: an EXIT trap with nothing rolled back would otherwise end
+# the run silently and leave no clue about which precondition was missing.
+test -f "$archive" || { echo "::error::Release archive not found: $archive"; exit 1; }
+test -d "$app/.venv" || { echo "::error::Virtualenv missing: $app/.venv"; exit 1; }
+# rsync-based releases never create a Git checkout, and none is required: the
+# code comes from the release archive and the rollback snapshot restores files.
+# Keep it informational instead of a gate that can never pass on a fresh VM.
+test -d "$app/.git" || echo "No Git checkout in $app; deploying the release archive only."
 # Clean code replacement, explicitly approved: production edits are not a release gate.
 # Back up the complete existing application code (including modified tracked
 # files) BEFORE replacing it. Runtime databases, credentials and venv remain
