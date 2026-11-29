@@ -72,6 +72,30 @@ entorno, así que no rutea.
 
    Sale con código 1 y una línea `PROVIDERS_DRIFT=...` por diferencia.
 
+## Cargar los secretos desde lo que ya funciona (una vez)
+
+La dirección GitHub → VM es automática (**Migrar proveedores a Oracle**). La
+dirección inversa también se puede automatizar, pero GitHub no acepta valores
+de secretos sin un token con permiso de administración, así que hace falta un
+paso manual de 30 segundos:
+
+1. Crear un token *fine-grained* con acceso sólo a este repositorio y permiso
+   **Environments: Read and write** (o un PAT clásico con `repo`), con la vida
+   más corta posible.
+2. Guardarlo como secreto del **environment** `oracle-production` con el nombre
+   `PROVIDERS_SYNC_TOKEN`.
+3. Ejecutar **Copiar proveedores de la VM a los secretos de GitHub** con
+   `apply=no`: lista qué nombres copiaría y qué falta en la VM, sin escribir.
+4. Repetir con `apply=si`. El workflow lee `/etc/router-providers.env`, escribe
+   sólo las variables declaradas en `config/providers.json` y comprueba que
+   queden en el environment.
+5. Borrar `PROVIDERS_SYNC_TOKEN` cuando la lista de secretos ya esté completa.
+   El token no es un camino permanente: sin él, el workflow falla en el primer
+   paso.
+
+Ningún valor se imprime: viaja de la VM al runner y de ahí a la API de secretos
+por stdin. Los archivos temporales se borran al final del job, incluso si falla.
+
 ## Limpieza pendiente
 
 Las 4 filas de `provider_credentials` y el respaldo

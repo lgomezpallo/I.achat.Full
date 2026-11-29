@@ -1,0 +1,180 @@
+name: Copiar proveedores de la VM a los secretos de GitHub
+# Dirección inversa de "Migrar proveedores a Oracle". Sirve para dejar la copia
+# de GitHub creada a partir de lo que ya funciona en la VM, sin que ningún
+# valor pase por el chat, un log ni el repositorio.
+#
+# GitHub no acepta valores de secretos sin permiso de administración de
+# secretos, así que hace falta un token de vida corta en el secreto del
+# environment `oracle-production` con el nombre PROVIDERS_SYNC_TOKEN.
+# Después de usarlo, se borra: no queda como camino permanente.
+on:
+  workflow_dispatch:
+    inputs:
+      apply:
+        description: "Escribir los secretos del environment (si/no)"
+        type: choice
+        options:
+          - "no"
+          - "si"
+        default: "no"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: iachat-oracle-provider-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: oracle-production
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Comprobar el token de escritura de secretos
+        env:
+          SYNC_TOKEN: ${{ secrets.PROVIDERS_SYNC_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -z "${SYNC_TOKEN:-}" ]; then
+            echo "::error::Falta PROVIDERS_SYNC_TOKEN en el environment oracle-production (token con permiso de escritura de secretos)."
+            exit 1
+          fi
+          code="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 15 \
+            -H "Authorization: Bearer $SYNC_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            -H "X-GitHub-Api-Version: 2022-11-28" \
+            "https://api.github.com/repos/$GITHUB_REPOSITORY/environments/oracle-production/secrets")"
+          case "$code" in
+            200) echo "TOKEN_SECRETS_API=ok" ;;
+            401|403|404)
+              echo "::error::El token no puede administrar secretos del repositorio (HTTP $code)."
+              exit 1
+              ;;
+            *)
+              echo "::error::Respuesta inesperada de la API de secretos (HTTP $code)."
+              exit 1
+              ;;
+          esac
+
+      - name: Preparar SSH y comprobar acceso
+        env:
+          ORACLE_HOST: ${{ secrets.ORACLE_HOST }}
+          ORACLE_USER: ${{ secrets.ORACLE_USER }}
+          ORACLE_SSH_KEY: ${{ secrets.ORACLE_SSH_KEY }}
+        run: |
+          set -euo pipefail
+          bash scripts/oracle_ssh_preflight.sh --connect
+          install -d -m 700 "$HOME/.ssh"
+          printf '%s\n' "$ORACLE_SSH_KEY" > "$HOME/.ssh/id_ed25519"
+          chmod 600 "$HOME/.ssh/id_ed25519"
+          ssh-keyscan -T 10 -t ed25519 "$ORACLE_HOST" 2>/dev/null > "$HOME/.ssh/known_hosts"
+          actual="$(ssh-keygen -lf "$HOME/.ssh/known_hosts" -E sha256 | awk '{print $2}' | head -1)"
+          test "$actual" = "SHA256:UDVMx6HCL8d412N+TaY4O0Ob1rGVTWI6vKmz0Dm3yyY"
+          chmod 600 "$HOME/.ssh/known_hosts"
+
+      - name: Leer en la VM sólo las claves declaradas en el manifiesto
+        env:
+          ORACLE_HOST: ${{ secrets.ORACLE_HOST }}
+          ORACLE_USER: ${{ secrets.ORACLE_USER }}
+          # Nunca se imprime ningún valor: el archivo se queda en el runner.
+        run: |
+          set -euo pipefail
+          umask 077
+          host_env="$RUNNER_TEMP/router-providers-from-vm.env"
+          SSH_OPTS="-i $HOME/.ssh/id_ed25519 -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15"
+          ssh $SSH_OPTS "$ORACLE_USER@$ORACLE_HOST" 'sudo -n cat /etc/router-providers.env' > "$host_env"
+          test -s "$host_env"
+          python3 - "$host_env" <<'PY'
+          import json
+          import os
+          import pathlib
+          import sys
+
+          manifest = json.loads(pathlib.Path("config/providers.json").read_text(encoding="utf-8"))
+          wanted: list[str] = []
+          for provider in manifest.get("providers") or []:
+              for name in (provider.get("env_var"), *(provider.get("extra_env") or [])):
+                  if name and name not in wanted:
+                      wanted.append(name)
+
+          values: dict[str, str] = {}
+          for line in pathlib.Path(sys.argv[1]).read_text(encoding="utf-8").splitlines():
+              item = line.strip()
+              if not item or item.startswith("#"):
+                  continue
+              if item.startswith("export "):
+                  item = item[7:]
+              name, sep, value = item.partition("=")
+              if not sep:
+                  continue
+              value = value.strip()
+              if value.startswith('"'):
+                  try:
+                      value = json.loads(value)
+                  except ValueError:
+                      value = value.strip('"')
+              elif value.startswith("'"):
+                  value = value.strip("'")
+              values[name.strip()] = value
+
+          out = pathlib.Path(os.environ["RUNNER_TEMP"]) / "vm-secrets"
+          out.mkdir(mode=0o700, exist_ok=True)
+          present: list[str] = []
+          absent: list[str] = []
+          for name in wanted:
+              value = values.get(name, "")
+              if value:
+                  target = out / name
+                  target.write_text(value, encoding="utf-8")
+                  os.chmod(target, 0o600)
+                  present.append(name)
+              else:
+                  absent.append(name)
+          print("COPIAR_DESDE_VM=" + (",".join(present) or "ninguna"))
+          print("SIN_VALOR_EN_VM=" + (",".join(absent) or "ninguna"))
+          if not present:
+              sys.exit("No hay ninguna clave declarada en /etc/router-providers.env")
+          PY
+
+      - name: Escribir los secretos del environment
+        if: github.event_name == 'workflow_dispatch' && inputs.apply == 'si'
+        env:
+          SYNC_TOKEN: ${{ secrets.PROVIDERS_SYNC_TOKEN }}
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/vm-secrets"
+          written=""
+          for file in "$dir"/*; do
+            name="$(basename "$file")"
+            # El valor va por stdin: nunca aparece en argumentos ni en el log.
+            GH_TOKEN="$SYNC_TOKEN" gh secret set "$name" --env oracle-production < "$file" >/dev/null
+            written="$written,$name"
+          done
+          echo "SECRETS_WRITTEN=${written#,}"
+          GH_TOKEN="$SYNC_TOKEN" gh secret list --env oracle-production --json name --jq '.[].name' \
+            | sort > "$RUNNER_TEMP/secrets-after.txt"
+          missing=0
+          for file in "$dir"/*; do
+            name="$(basename "$file")"
+            if ! grep -qx "$name" "$RUNNER_TEMP/secrets-after.txt"; then
+              echo "::error::El secreto $name no quedó escrito en el environment."
+              missing=1
+            fi
+          done
+          test "$missing" -eq 0
+          echo "PROVIDERS_SECRETS_SYNC=ok"
+
+      - name: Recordatorio de simulación
+        if: github.event_name == 'workflow_dispatch' && inputs.apply != 'si'
+        run: echo "PROVIDERS_SECRETS_SYNC=simulacion (no se escribió ningún secreto)"
+
+      - name: Limpiar material temporal
+        if: always()
+        run: |
+          rm -rf "$RUNNER_TEMP/vm-secrets" "$RUNNER_TEMP/router-providers-from-vm.env" \
+            "$RUNNER_TEMP/secrets-after.txt"
+          rm -f "$HOME/.ssh/id_ed25519" "$HOME/.ssh/known_hosts"
