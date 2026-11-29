@@ -51,6 +51,18 @@ Sin configuración adicional, IAchat permite 150 turnos que llegan a un modelo p
 
 Los enlaces creados con `POST /api/conversations/{id}/share` son públicos durante su vigencia. La página `/share/{token}` no requiere sesión ni pasa por Router, y sirve el contenido escapado con `Cache-Control: no-store`. No publicar enlaces de conversaciones sensibles; se revocan desde la API o borrando la conversación.
 
+## Respaldo automático de SQLite
+
+Cada despliegue instala (de forma idempotente) `iachat-backup.service` y `iachat-backup.timer`: un snapshot diario a las 03:20 UTC en `/var/backups/iachat`, con retención de los 14 archivos más recientes y verificación de `integrity_check` en la misma corrida. El directorio queda en `0700` y cada snapshot en `0600`; el servicio se lee por su PID real, así que el respaldo sigue la base que usa `iachat` aunque cambie el working directory.
+
+El primer snapshot se ejecuta durante el despliegue. Si falla se emite `::warning::Backup timer not installed` y la publicación continúa, porque IAchat ya pasó sus verificaciones: un respaldo roto no debe revertir un release sano, pero tampoco debe pasar inadvertido.
+
+- `IACHAT_DB_BACKUP_DIR` y `IACHAT_DB_BACKUP_KEEP` cambian destino y retención al reinstalar: `sudo bash scripts/install_backup_timer.sh ~/Proyecto/Aplicaciones/IAchat`.
+- `sudo systemctl list-timers iachat-backup.timer` confirma la próxima corrida; `journalctl -u iachat-backup` muestra fallos.
+- `python3 scripts/verify_backup.py ARCHIVO` prueba que la copia abre, pasa `integrity_check` y `foreign_key_check`, e informa sólo conteos de filas.
+- Cada despliegue corre además `python3 scripts/restore_drill.py`: copia el snapshot más nuevo a un temporal privado, lo abre en modo lectura-escritura, verifica integridad y conteos, y borra la copia. Si falla emite un `::warning::` con el nombre del error, sin datos de usuarios.
+- Restaurar es manual y con el servicio detenido: copiar el snapshot sobre `IACHAT_DB` como root `0600`, borrar `-wal`/`-shm` viejos y reiniciar. El respaldo vive en la misma VM, así que hay que copiarlo fuera del host para protegerlo de perder la máquina; tampoco reemplaza verificar el volumen persistente de `/data`.
+
 ## Advertencias
 
 - No poner credenciales en `git remote`, commits, tickets o mensajes de chat.

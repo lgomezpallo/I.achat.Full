@@ -338,6 +338,22 @@ if [[ "${IACHAT_RUN_LIVE_E2E:-0}" == "1" ]]; then
 else
   echo "Live free-provider E2E: NOT RUN (separate verification required)"
 fi
+# Daily snapshots are operational hygiene, not a release gate: a failure warns
+# without rolling back a release whose HTTP/auth checks already passed.
+if [[ -f "$stage/scripts/install_backup_timer.sh" ]]; then
+  if sudo -n bash "$stage/scripts/install_backup_timer.sh" "$app"; then
+    echo "Backup timer: installed (daily snapshot, retention applied)"
+    # Prove the newest snapshot restores before trusting it. Non-fatal: the
+    # release is already healthy and the drill touches only a temporary copy.
+    if sudo -n python3 "$app/scripts/restore_drill.py"; then
+      echo "Backup restore drill: OK (temporary copy removed)"
+    else
+      echo "::warning::Backup restore drill failed; inspect /var/backups/iachat."
+    fi
+  else
+    echo "::warning::Backup timer not installed; IAchat is healthy but unattended."
+  fi
+fi
 # The manual recovery job verifies the exact post-release systemd drop-in
 # before restoring it. This marker is private and never printed in logs.
 sudo -n sha256sum "$dropin" | awk '{print $1}' > "$stage/.dropin-deployed-sha256"
