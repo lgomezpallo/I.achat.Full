@@ -1,0 +1,111 @@
+{
+  "version": 1,
+  "verified_at": "2026-11-29",
+  "verified_with": "router-readonly-probe.yml run 46293436742",
+  "notes": [
+    "Inventario declarativo de proveedores del Router. Nunca contiene valores de claves.",
+    "credential_storage=env: la clave se carga en /etc/router-providers.env desde un secreto de GitHub.",
+    "credential_storage=router_db: el Router ya la tiene guardada en su propia base; se documenta para poder restaurarla."
+  ],
+  "providers": [
+    {
+      "id": "groq",
+      "env_var": "GROQ_API_KEY",
+      "base_url": "https://api.groq.com/openai/v1",
+      "protocol": "openai-compatible",
+      "priority": 90,
+      "credential_storage": "env",
+      "configured": true,
+      "iachat_direct": true,
+      "catalog_models": 11,
+      "notes": "Mayor prioridad del Router; también es fallback directo de IAchat."
+    },
+    {
+      "id": "gemini",
+      "env_var": "GEMINI_API_KEY",
+      "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
+      "protocol": "openai-compatible",
+      "priority": 88,
+      "credential_storage": "env",
+      "configured": false,
+      "iachat_direct": false,
+      "catalog_models": 67,
+      "notes": "En el catálogo pero sin credencial: no participa del ruteo."
+    },
+    {
+      "id": "openrouter",
+      "env_var": "OPENROUTER_API_KEY",
+      "base_url": "https://openrouter.ai/api/v1",
+      "protocol": "openai-compatible",
+      "priority": 80,
+      "credential_storage": "router_db",
+      "configured": true,
+      "iachat_direct": true,
+      "catalog_models": 440,
+      "notes": "Configurado dentro del Router: no aparece en /etc/router-providers.env ni en el entorno del proceso."
+    },
+    {
+      "id": "cloudflare",
+      "env_var": "CLOUDFLARE_API_TOKEN",
+      "extra_env": [
+        "CLOUDFLARE_WORKERS_AI_BASE_URL"
+      ],
+      "base_url": "https://api.cloudflare.com/client/v4/accounts/<account_id>/ai",
+      "protocol": "openai-compatible",
+      "priority": 72,
+      "credential_storage": "env",
+      "configured": true,
+      "iachat_direct": false,
+      "catalog_models": 52,
+      "notes": "El id de cuenta va en CLOUDFLARE_WORKERS_AI_BASE_URL, no en el repo."
+    },
+    {
+      "id": "nvidia",
+      "env_var": "NVIDIA_API_KEY",
+      "base_url": "https://integrate.api.nvidia.com/v1",
+      "protocol": "openai-compatible",
+      "priority": 65,
+      "credential_storage": "env",
+      "configured": false,
+      "iachat_direct": true,
+      "catalog_models": 3,
+      "notes": "IAchat directo lo mantiene deshabilitado por política de costo (sin modelo gratuito verificado)."
+    },
+    {
+      "id": "mistral",
+      "env_var": "MISTRAL_API_KEY",
+      "base_url": "https://api.mistral.ai/v1",
+      "protocol": "openai-compatible",
+      "priority": 65,
+      "credential_storage": "env",
+      "configured": false,
+      "iachat_direct": false,
+      "catalog_models": 1,
+      "notes": "Sin credencial."
+    },
+    {
+      "id": "cerebras",
+      "env_var": "CEREBRAS_API_KEY",
+      "base_url": "https://api.cerebras.ai/v1",
+      "protocol": "openai-compatible",
+      "priority": 60,
+      "credential_storage": "env",
+      "configured": false,
+      "iachat_direct": false,
+      "catalog_models": 1,
+      "notes": "Sin credencial."
+    },
+    {
+      "id": "sambanova",
+      "env_var": "SAMBANOVA_API_KEY",
+      "base_url": "https://api.sambanova.ai/v1",
+      "protocol": "openai-compatible",
+      "priority": 58,
+      "credential_storage": "env",
+      "configured": false,
+      "iachat_direct": false,
+      "catalog_models": 1,
+      "notes": "Sin credencial."
+    }
+  ]
+}

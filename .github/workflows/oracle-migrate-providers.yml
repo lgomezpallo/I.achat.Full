@@ -29,27 +29,36 @@ jobs:
         env:
           ORACLE_HOST: ${{ secrets.ORACLE_HOST }}
           ORACLE_USER: ${{ secrets.ORACLE_USER }}
-          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
-          NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
-          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
-          MISTRAL_API_KEY: ${{ secrets.MISTRAL_API_KEY }}
-          CEREBRAS_API_KEY: ${{ secrets.CEREBRAS_API_KEY }}
-          SAMBANOVA_API_KEY: ${{ secrets.SAMBANOVA_API_KEY }}
+          # La lista de proveedores sale de config/providers.json; aquí sólo se
+          # exponen los secretos para que el script elija los declarados.
+          ALL_SECRETS: ${{ toJSON(secrets) }}
         run: |
           set -euo pipefail
           providers_file="$RUNNER_TEMP/router-providers.env"
           umask 077
           python3 - "$providers_file" <<'PY'
           import json, os, pathlib, sys
-          names = ("GROQ", "NVIDIA", "OPENROUTER", "MISTRAL", "CEREBRAS", "SAMBANOVA")
-          keys = {f"{n}_API_KEY": os.environ[f"{n}_API_KEY"] for n in names if os.environ.get(f"{n}_API_KEY")}
+
+          manifest = json.loads(pathlib.Path("config/providers.json").read_text(encoding="utf-8"))
+          secrets = json.loads(os.environ["ALL_SECRETS"])
+          wanted = []
+          for provider in manifest.get("providers") or []:
+              for name in (provider.get("env_var"), *(provider.get("extra_env") or [])):
+                  if name and name not in wanted:
+                      wanted.append(name)
+          keys = {name: secrets[name] for name in wanted if secrets.get(name)}
+          missing = [name for name in wanted if not secrets.get(name)]
           if not keys:
-              sys.stderr.write("Ningún secreto de proveedor está definido en el entorno. No se modificó la VM.\n")
+              sys.stderr.write(
+                  "Ningún secreto de proveedor está definido en el environment. "
+                  "No se modificó la VM. Faltan: " + ", ".join(missing) + "\n"
+              )
               sys.exit(1)
           pathlib.Path(sys.argv[1]).write_text(
               "".join(f"{k}={json.dumps(v)}\n" for k, v in keys.items()), encoding="utf-8"
           )
-          print("Proveedores a cargar: " + ", ".join(k.split("_API_KEY")[0] for k in keys))
+          print("Proveedores a cargar: " + ", ".join(keys))
+          print("Secretos de proveedor ausentes: " + (", ".join(missing) or "ninguno"))
           PY
           remote="/tmp/router-providers-$GITHUB_RUN_ID.env"
           SSH_OPTS="-o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15"
