@@ -1,11 +1,13 @@
 {
   "version": 1,
   "verified_at": "2026-11-29",
-  "verified_with": "router-readonly-probe.yml run 46293436742",
+  "verified_with": "router-readonly-probe.yml run 46295190329",
+  "origin": "github-environment-secrets:oracle-production",
   "notes": [
     "Inventario declarativo de proveedores del Router. Nunca contiene valores de claves.",
-    "credential_storage=env: la clave se carga en /etc/router-providers.env desde un secreto de GitHub.",
-    "credential_storage=router_db: el Router ya la tiene guardada en su propia base; se documenta para poder restaurarla."
+    "Origen único: el secreto de GitHub; /etc/router-providers.env es una copia derivada en el host.",
+    "La persistencia de credenciales del Router está desactivada (sin ROUTER_MASTER_KEY), así que el entorno es la única fuente activa.",
+    "Esta versión del Router no arranca Gemini desde el entorno: su lista de arranque no lo incluye."
   ],
   "providers": [
     {
@@ -30,7 +32,7 @@
       "configured": false,
       "iachat_direct": false,
       "catalog_models": 67,
-      "notes": "En el catálogo pero sin credencial: no participa del ruteo."
+      "notes": "Su clave está en /etc/router-providers.env, pero esta versión del Router no registra Gemini desde el entorno: no participa del ruteo."
     },
     {
       "id": "openrouter",
@@ -38,11 +40,11 @@
       "base_url": "https://openrouter.ai/api/v1",
       "protocol": "openai-compatible",
       "priority": 80,
-      "credential_storage": "router_db",
+      "credential_storage": "env",
       "configured": true,
       "iachat_direct": true,
       "catalog_models": 440,
-      "notes": "Configurado dentro del Router: no aparece en /etc/router-providers.env ni en el entorno del proceso."
+      "notes": "Estaba sólo en la base cifrada del Router; se exportó a /etc/router-providers.env en el corte del 2026-11-29."
     },
     {
       "id": "cloudflare",
