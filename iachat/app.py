@@ -75,6 +75,7 @@ def login(payload: LoginInput, response: Response):
             store.create_user("admin", payload.password, admin=True)
             valid = True
     if not valid:
+        store.audit(username or "desconocido", "login_failed")
         raise HTTPException(401, "invalid_credentials")
     secret = os.getenv("IACHAT_AUTH_SECRET", "")
     if not secret:
@@ -82,6 +83,7 @@ def login(payload: LoginInput, response: Response):
     expiry = str(int(time.time()) + 60 * 60 * 24 * 30)
     signature = hmac.new(secret.encode(), (username + "." + expiry).encode(), hashlib.sha256).hexdigest()
     response.set_cookie("iachat_session", username + "." + expiry + "." + signature, httponly=True, secure=True, samesite="lax", max_age=2592000)
+    store.audit(username, "login")
     return {"ok": True, "username": username}
 
 @app.get("/auth/google/start")
@@ -121,11 +123,17 @@ def google_callback(request: Request, code: str = "", state: str = "", error: st
 def auth_status(request: Request):
     username = _signed_user(request.cookies.get("iachat_session", ""))
     account = store.get_user(username) if username else None
-    return {"authenticated": bool(username), "username": username, "admin": bool(account and account["admin"]), "google_enabled": google_oidc.configured()}
+    return {"authenticated": bool(username), "username": username,
+            "admin": bool(account and account["admin"]),
+            "oidc": bool(username and store.is_oidc_user(username)),
+            "google_enabled": google_oidc.configured()}
 
 @app.post("/auth/logout")
-def logout(response: Response):
+def logout(request: Request, response: Response):
+    username = _signed_user(request.cookies.get("iachat_session", ""))
     response.delete_cookie("iachat_session")
+    if username:
+        store.audit(username, "logout")
     return {"ok": True}
 
 @app.get("/api/users")
@@ -143,6 +151,7 @@ def create_account(payload: NewAccount, request: Request):
     name = payload.username.lower()
     if not store.create_user(name, payload.password):
         raise HTTPException(409, "username_already_exists")
+    store.audit(username, "account_created", name)
     return {"username": name}
 
 @app.put("/api/users/{username}/enabled")
@@ -152,6 +161,7 @@ def enable_account(username: str, enabled: bool, request: Request):
         raise HTTPException(403, "admin_only")
     if not store.set_enabled(username.lower(), enabled):
         raise HTTPException(404, "account_not_found_or_admin")
+    store.audit(current, "account_enabled" if enabled else "account_disabled", username.lower())
     return {"ok": True}
 
 @app.post("/api/account/password")
@@ -160,7 +170,48 @@ def change_password(payload: PasswordChange, request: Request):
     if not store.verify_user(username, payload.current_password):
         raise HTTPException(401, "invalid_credentials")
     store.change_password(username, payload.new_password)
+    store.audit(username, "password_changed")
     return {"ok": True}
+
+@app.get("/api/usage")
+def my_usage(request: Request):
+    owner = _user(request)
+    return store.usage_today(owner, _daily_turn_limit())
+
+@app.get("/api/audit")
+def audit_events(request: Request, limit: int = Query(50, ge=1, le=200)):
+    username = _user(request)
+    account = store.get_user(username)
+    if not account or not account["admin"]:
+        raise HTTPException(403, "admin_only")
+    return {"events": store.list_audit(limit)}
+
+class AccountDeleteInput(BaseModel):
+    confirm: str = Field(min_length=1, max_length=64)
+    password: str = Field(default="", max_length=128)
+
+@app.post("/api/account/delete")
+def delete_my_account(payload: AccountDeleteInput, request: Request, response: Response):
+    """Self-service deletion of the account and every owner-scoped row."""
+    username = _user(request)
+    if payload.confirm.strip().casefold() != username.casefold():
+        raise HTTPException(422, "confirmation_mismatch")
+    if not store.is_oidc_user(username) and not store.verify_user(username, payload.password):
+        raise HTTPException(401, "invalid_credentials")
+    try:
+        deleted = store.delete_account(username)
+    except ValueError as exc:
+        raise HTTPException(409, "last_admin_cannot_delete") from exc
+    if not deleted:
+        raise HTTPException(404, "account_not_found")
+    for cleanup in (lambda: file_workspace.delete_all(username),
+                    lambda: structured_store.delete_all(username)):
+        try:
+            cleanup()
+        except Exception:
+            logger.warning("IACHAT_ACCOUNT_CLEANUP_FAILED")
+    response.delete_cookie("iachat_session")
+    return {"deleted": True}
 
 class AttachmentInput(BaseModel):
     name: str = Field(min_length=1, max_length=180)
@@ -171,6 +222,8 @@ class MessageInput(BaseModel):
     text: str = Field(default="", max_length=15000)
     attachments: list[AttachmentInput] = Field(default_factory=list, max_length=5)
     project: str = Field(default="", max_length=60, pattern=r"^[\w\- ]*$")
+    regenerate: bool = False
+    edit_last: bool = False
 
 class MemoryInput(BaseModel):
     content: str = Field(min_length=1, max_length=1000)
@@ -186,6 +239,54 @@ class MessageOutput(BaseModel):
 def get_backend():
     from .backend import ProviderBackend, RouterFirstBackend
     return RouterFirstBackend() if os.getenv("IACHAT_BACKEND", "integrated").strip().lower() == "router" else ProviderBackend()
+
+
+def _daily_turn_limit() -> int:
+    """Maximum model turns per user and UTC day; 0 disables the cap."""
+    try:
+        value = int(os.getenv("IACHAT_DAILY_TURN_LIMIT", "150"))
+    except ValueError:
+        return 150
+    return max(0, value)
+
+
+def _reserve_turn(owner: str) -> None:
+    """Consume one daily turn or reject the request with a reset hint."""
+    usage = store.consume_turn(owner, _daily_turn_limit())
+    if usage["allowed"]:
+        return
+    store.audit(owner, "daily_limit_reached")
+    raise HTTPException(
+        429, "daily_limit_reached",
+        headers={"Retry-After": str(_seconds_to_utc_midnight()),
+                 "X-IACHAT-Remaining": "0"})
+
+
+def _seconds_to_utc_midnight() -> int:
+    from datetime import datetime, timedelta, timezone
+    now = datetime.now(timezone.utc)
+    tomorrow = (now + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
+    return max(1, int((tomorrow - now).total_seconds()))
+
+
+def _conversation_markdown(title: str, history: list[dict]) -> str:
+    from datetime import datetime, timezone
+    lines = ["# " + title, "",
+             "_Exportado desde IAchat el "
+             + datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC") + "._", ""]
+    for item in history:
+        who = "Vos" if item.get("role") == "user" else "IAchat"
+        lines += ["## " + who, "", str(item.get("content", "")), ""]
+        sources = item.get("web_sources")
+        if isinstance(sources, list) and sources:
+            lines.append("Fuentes:")
+            for source in sources[:10]:
+                if (isinstance(source, dict) and isinstance(source.get("url"), str)
+                        and source["url"].startswith("https://")):
+                    lines.append("- " + str(source.get("title") or source["url"])
+                                 + ": " + source["url"])
+            lines.append("")
+    return "\n".join(lines).strip() + "\n"
 
 # Startup must not spend inference quota. /api/router/status checks connectivity on demand.
 @app.get("/", response_class=HTMLResponse)
@@ -294,8 +395,15 @@ def _save_chat_history(conversation_id: str, history: list[dict], owner: str, pr
 def chat(message: MessageInput, request: Request, background_tasks: BackgroundTasks):
     owner = _user(request)
     chat_started = time.monotonic()
+    regen = bool(message.regenerate)
+    edit_last = bool(message.edit_last)
+    if (regen or edit_last) and not message.conversation_id:
+        raise HTTPException(422, "conversation_required")
+    # Reserve the turn before mutating an existing conversation, so a quota
+    # rejection cannot leave an edited message without its answer.
+    quota_reserved = False
     from .attachments import extract, extract_images, AttachmentError
-    if not message.text.strip() and not message.attachments:
+    if not message.text.strip() and not message.attachments and not message.regenerate:
         raise HTTPException(422, "empty_message")
     try:
         documents = []
@@ -316,7 +424,27 @@ def chat(message: MessageInput, request: Request, background_tasks: BackgroundTa
     if message.conversation_id and history is None:
         raise HTTPException(404, "conversation_not_found")
     history = history or []
-    if message.conversation_id:
+    if regen:
+        if (len(history) < 2 or history[-1].get("role") != "assistant"
+                or history[-2].get("role") != "user"):
+            raise HTTPException(409, "no_answer_to_regenerate")
+        _reserve_turn(owner)
+        quota_reserved = True
+        # Re-run the same user turn against fresh evidence; the stored answer
+        # is replaced only after a successful model response.
+        message.text = str(history[-2].get("content", ""))
+        message.attachments = []
+        history = history[:-1]
+    elif edit_last:
+        if not message.text.strip():
+            raise HTTPException(422, "empty_message")
+        _reserve_turn(owner)
+        quota_reserved = True
+        if not store.edit_last_user_message(message.conversation_id, owner, message.text):
+            raise HTTPException(409, "no_message_to_edit")
+        message.attachments = []
+        history = store.get(message.conversation_id, owner) or []
+    if message.conversation_id and not regen and not edit_last:
         existing_project = store.conversation_project(conversation_id, owner)
         if existing_project is not None and existing_project != message.project.strip():
             raise HTTPException(409, "conversation_project_mismatch")
@@ -324,17 +452,18 @@ def chat(message: MessageInput, request: Request, background_tasks: BackgroundTa
     # planning). If a provider times out, the user turn is still in SQLite.
     # Image bytes share its transaction and are never copied into text history.
     visible_text = message.text + ("\n\nAdjuntos: " + ", ".join(attachment_names) if attachment_names else "")
-    _save_chat_history(
-        conversation_id, [*history, {"role": "user", "content": visible_text}],
-        owner, message.project.strip(),
-        image_attachments=list(zip(image_names, images)),
-    )
+    if not regen and not edit_last:
+        _save_chat_history(
+            conversation_id, [*history, {"role": "user", "content": visible_text}],
+            owner, message.project.strip(),
+            image_attachments=list(zip(image_names, images)),
+        )
     # Automatic preference memory must not depend on provider success or a
     # post-response background task. The authoritative user turn is already
     # committed; capture its conservative, owner/project-scoped preference
     # before any planner or inference can fail. Never fail the chat solely
     # because the optional preference index is temporarily unavailable.
-    if not message.attachments:
+    if not regen and not edit_last and not message.attachments:
         from .auto_memory import learn
         try:
             learn(store, owner, message.text, message.project.strip())
@@ -346,7 +475,7 @@ def chat(message: MessageInput, request: Request, background_tasks: BackgroundTa
         r"^\s*(?:quiero\s+que\s+recuerdes\s+que|record[aá]\s+que|guard[aá]\s+que)\s+(.+)",
         message.text, flags=re.IGNORECASE | re.DOTALL,
     )
-    if match:
+    if match and not regen and not edit_last:
         content = re.sub(
             r"\s+guard[aá]\s+(?:esta\s+)?informaci[oó]n\s+para\s+futuras\s+conversaciones\s*\.?\s*$",
             "", match.group(1).strip(), flags=re.IGNORECASE,
@@ -364,10 +493,17 @@ def chat(message: MessageInput, request: Request, background_tasks: BackgroundTa
                        {"role": "assistant", "content": answer}]
             _save_chat_history(conversation_id, updated, owner, message.project.strip())
             return MessageOutput(conversation_id=conversation_id, answer=answer, history=updated)
+    # Every model-backed path below counts against the daily quota. Structured
+    # records and generated files used to return before the reservation, so a
+    # user could bypass the cap by asking for a tool instead of a plain chat
+    # turn. Reserve once here; the plain-chat path reuses this reservation.
+    if not quota_reserved:
+        _reserve_turn(owner)
+        quota_reserved = True
     # Structured records persist per authenticated user across conversations.
     # This path precedes one-off file generation; explicit downloadable-file
     # requests continue through the existing file tool unchanged.
-    if message.text.strip() and not message.attachments:
+    if message.text.strip() and not message.attachments and not regen and not edit_last:
         structured = handle_structured_chat(
             message.text, owner, get_backend(), structured_store, file_workspace
         )
@@ -383,16 +519,16 @@ def chat(message: MessageInput, request: Request, background_tasks: BackgroundTa
     # A normal chat request can invoke the same bounded file generator used
     # by the explicit Files UI. The model chooses from an allowlist of actions;
     # it cannot select filesystem paths or another user's file ID.
-    if message.text.strip() and not message.attachments:
+    if message.text.strip() and not message.attachments and not regen and not edit_last:
         from .tool_planner import is_file_action_candidate, select_file_action
         if is_file_action_candidate(message.text):
             action = select_file_action(message.text, file_workspace.list(owner), get_backend())
         else:
             action = None
         if action is not None and action.action in ("create", "edit"):
-            generated = generate_workspace_file(
+            generated = _generate_workspace_file(
                 FileGenerateInput(instruction=message.text, file_id=action.file_id),
-                request,
+                owner, charge=False,
             )
             answer = (
                 ("Archivo actualizado: " if action.action == "edit" else "Archivo creado: ")
@@ -526,12 +662,24 @@ def chat(message: MessageInput, request: Request, background_tasks: BackgroundTa
             p for p in store.images_for_conversation(conversation_id, owner)
             if p["message_index"] < len(history)
         ]
+        if regen:
+            # The current user turn is re-sent explicitly below; do not also
+            # treat it as a "previous" image and duplicate it.
+            previous_images = [p for p in previous_images
+                               if p["message_index"] != len(history) - 1]
         request_lower = message.text.casefold()
         wants_previous = bool(re.search(r"\b(anterior|anteriores|previa|previas|primera|primero|segunda|segundo)\b", request_lower))
         wants_comparison = bool(re.search(r"compar|diferenc|ambas|las dos|entre las|entre ambas", request_lower))
         wants_visual = bool(re.search(r"imagen|foto|fotograf|adjunt|captura|mostr|describ|ves|ve[so]|anterior|primera|segunda|\\b(esa|ese|esta|este|eso|esto|última|ultimo|último|detalle|fondo|camiseta|estadio)\\b", request_lower))
         chosen_images = list(images)
         chosen_names = list(image_names)
+        if regen:
+            # Regenerating an image answer must re-send the original bytes of
+            # that user turn, not a later description of them.
+            regen_images = [p for p in store.images_for_conversation(conversation_id, owner)
+                            if p["message_index"] == len(history) - 1]
+            chosen_images = [p["data_url"] for p in regen_images] + chosen_images
+            chosen_names = [p["filename"] for p in regen_images] + chosen_names
         if previous_images and (wants_previous or wants_comparison or (not images and wants_visual)):
             if wants_comparison:
                 prior = previous_images[-2:] if not images else previous_images[-1:]
@@ -590,8 +738,16 @@ def chat(message: MessageInput, request: Request, background_tasks: BackgroundTa
         "elapsed_ms": int((time.monotonic() - chat_started) * 1000),
         "completed_at": datetime.now(timezone.utc).isoformat(),
     }
-    updated = [*history, {"role": "user", "content": visible_text}, assistant_record]
-    _save_chat_history(conversation_id, updated, owner, message.project.strip())
+    if regen:
+        updated = store.replace_last_answer(conversation_id, owner, assistant_record)
+        if updated is None:
+            raise HTTPException(409, "no_answer_to_regenerate")
+    elif edit_last:
+        updated = [*history, assistant_record]
+        _save_chat_history(conversation_id, updated, owner, message.project.strip())
+    else:
+        updated = [*history, {"role": "user", "content": visible_text}, assistant_record]
+        _save_chat_history(conversation_id, updated, owner, message.project.strip())
     return MessageOutput(conversation_id=conversation_id, answer=answer, history=updated, web_sources=web_sources)
 
 
@@ -670,8 +826,15 @@ def delete_workspace_file(file_id: str, request: Request):
 
 @app.post("/api/files/generate", status_code=201)
 def generate_workspace_file(payload: FileGenerateInput, request: Request):
-    """Explicit user action: model composes bounded text data, never executes it."""
-    owner = _user(request)
+    return _generate_workspace_file(payload, _user(request))
+
+
+def _generate_workspace_file(payload: FileGenerateInput, owner: str, charge: bool = True):
+    """Explicit user action: model composes bounded text data, never executes it.
+
+    ``charge`` is False only for the in-chat path, where the turn was already
+    reserved before the planner ran.
+    """
     existing = None
     if payload.file_id:
         existing = file_workspace.get(owner, payload.file_id)
@@ -715,6 +878,8 @@ def generate_workspace_file(payload: FileGenerateInput, request: Request):
             + existing["content"]
             + "\n\nConservá el nombre de archivo: " + existing["name"]
         )
+    if charge:
+        _reserve_turn(owner)
     try:
         answer = get_backend().answer([
             {"role": "system", "content": guidance},
@@ -741,7 +906,7 @@ def export_my_data(request: Request):
     """Private, user-scoped export. No LLM calls and no credentials."""
     from datetime import datetime, timezone
     owner = _user(request)
-    items = store.list_conversations(owner)
+    items = store.list_conversations(owner, include_archived=True)
     conversations = [
         {"id": item["id"], "title": item["title"], "updated_at": item["updated_at"],
          "history": store.get(item["id"], owner) or []}
@@ -765,9 +930,9 @@ def search_conversations(request: Request, q: str = Query(min_length=2, max_leng
     return {"matches": store.search_conversations(q, owner, project=project)}
 
 @app.get("/api/conversations")
-def list_conversations(request: Request, project: str | None = None):
+def list_conversations(request: Request, project: str | None = None, archived: bool = False):
     owner = _user(request)
-    return {"conversations": store.list_conversations(owner, project)}
+    return {"conversations": store.list_conversations(owner, project, include_archived=archived)}
 
 class ConversationProjectInput(BaseModel):
     project: str = Field(default="", max_length=60, pattern=r"^[\w\- ]*$")
@@ -778,6 +943,98 @@ def change_conversation_project(conversation_id: str, payload: ConversationProje
     if not store.move_conversation(conversation_id, payload.project.strip(), owner):
         raise HTTPException(404, "conversation_not_found")
     return {"ok": True, "project": payload.project.strip()}
+
+class ConversationTitleInput(BaseModel):
+    title: str = Field(min_length=1, max_length=80)
+
+@app.put("/api/conversations/{conversation_id}/title")
+def rename_conversation(conversation_id: str, payload: ConversationTitleInput, request: Request):
+    owner = _user(request)
+    title = " ".join(payload.title.split())
+    if not title:
+        raise HTTPException(422, "invalid_title")
+    if not store.set_conversation_title(conversation_id, title, owner):
+        raise HTTPException(404, "conversation_not_found")
+    return {"ok": True, "title": title}
+
+@app.put("/api/conversations/{conversation_id}/pinned")
+def pin_conversation(conversation_id: str, request: Request, value: bool = True):
+    owner = _user(request)
+    if not store.set_conversation_pinned(conversation_id, value, owner):
+        raise HTTPException(404, "conversation_not_found")
+    return {"ok": True, "pinned": value}
+
+@app.put("/api/conversations/{conversation_id}/archived")
+def archive_conversation(conversation_id: str, request: Request, value: bool = True):
+    owner = _user(request)
+    if not store.set_conversation_archived(conversation_id, value, owner):
+        raise HTTPException(404, "conversation_not_found")
+    return {"ok": True, "archived": value}
+
+class ShareInput(BaseModel):
+    days: int = Field(default=7, ge=1, le=30)
+
+@app.post("/api/conversations/{conversation_id}/share", status_code=201)
+def share_conversation(conversation_id: str, payload: ShareInput, request: Request):
+    owner = _user(request)
+    share = store.create_share(conversation_id, owner, payload.days)
+    if share is None:
+        raise HTTPException(404, "conversation_not_found")
+    store.audit(owner, "share_created")
+    return share
+
+@app.get("/api/conversations/{conversation_id}/shares")
+def list_conversation_shares(conversation_id: str, request: Request):
+    owner = _user(request)
+    if store.get(conversation_id, owner) is None:
+        raise HTTPException(404, "conversation_not_found")
+    return {"shares": store.active_shares(conversation_id, owner)}
+
+@app.delete("/api/shares/{token}")
+def revoke_conversation_share(token: str, request: Request):
+    owner = _user(request)
+    if len(token) > 80 or not store.revoke_share(token, owner):
+        raise HTTPException(404, "share_not_found")
+    store.audit(owner, "share_revoked")
+    return {"revoked": True}
+
+@app.get("/api/conversations/{conversation_id}/export")
+def export_conversation(conversation_id: str, request: Request,
+                        fmt: str = Query("md", alias="format", pattern="^(md|pdf)$")):
+    owner = _user(request)
+    history = store.get(conversation_id, owner)
+    if history is None:
+        raise HTTPException(404, "conversation_not_found")
+    content = _conversation_markdown(store.conversation_title(conversation_id, owner), history)
+    if fmt == "pdf":
+        from .document_render import render_download
+        try:
+            payload, media_type = render_download("conversacion.pdf", content)
+        except WorkspaceError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        filename = "iachat-conversacion.pdf"
+    else:
+        payload, media_type = content.encode("utf-8"), "text/markdown; charset=utf-8"
+        filename = "iachat-conversacion.md"
+    return RawResponse(payload, media_type=media_type, headers={
+        "Content-Disposition": 'attachment; filename="' + filename + '"',
+        "Cache-Control": "no-store",
+    })
+
+@app.get("/share/{token}", response_class=HTMLResponse)
+def shared_conversation_page(token: str):
+    share = store.get_share(token) if 0 < len(token) <= 80 else None
+    if share is None:
+        raise HTTPException(404, "share_not_found")
+    history = store.get(share["conversation_id"], share["owner"]) or []
+    title = store.conversation_title(share["conversation_id"], share["owner"])
+    from .sharing import render_share_page
+    return HTMLResponse(render_share_page(title, history, share["expires_at"]), headers={
+        "Cache-Control": "no-store",
+        "Referrer-Policy": "no-referrer",
+        "X-Robots-Tag": "noindex, nofollow",
+        "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'",
+    })
 
 @app.get("/api/conversations/{conversation_id}")
 def get_conversation(conversation_id: str, request: Request):
@@ -792,6 +1049,7 @@ def delete_conversation(conversation_id: str, request: Request):
     owner = _user(request)
     if not store.delete(conversation_id, owner):
         raise HTTPException(404, "conversation_not_found")
+    store.audit(owner, "conversation_deleted")
     return {"deleted": True}
 
 @app.get("/api/memories")
@@ -829,6 +1087,7 @@ def delete_memory(memory_id: str, request: Request):
     owner = _user(request)
     if not store.delete_memory(memory_id, owner):
         raise HTTPException(404, "memory_not_found")
+    store.audit(owner, "memory_deleted")
     return {"deleted": True}
 
 
@@ -868,6 +1127,7 @@ def suggest_memories(payload: SuggestMemoriesInput, request: Request):
         "de hasta 3 strings en español, cada uno de hasta 250 caracteres. "
         "Declaraciones del usuario:\n" + source
     )
+    _reserve_turn(owner)
     try:
         raw = get_backend().answer([{"role": "user", "content": task}])
     except (RuntimeError, httpx.RequestError) as exc:
