@@ -197,10 +197,17 @@ for raw in path.read_text().splitlines():
     assert sep, "router_env_format_invalid"
     cfg[key.strip()] = value.strip().strip('"').strip("'")
 url = cfg.get("ROUTER_URL", "").rstrip("/")
-assert url in ("http://127.0.0.1:8010", "http://localhost:8010"), "router_url_not_loopback"
+if url:
+    assert url in ("http://127.0.0.1:8010", "http://localhost:8010"), "router_url_not_loopback"
 assert cfg.get("ROUTER_TOKEN"), "router_token_missing"
-print("ROUTER_PREFLIGHT: loopback URL and token present (values withheld)")
+print("ROUTER_PREFLIGHT: token present, URL loopback or defaulted in the unit (values withheld)")
 PY
+# The credential file may carry only tokens (the current VM does), so pin the
+# Router URL in the drop-in: an inherited value would be lost when this file is
+# rewritten. Router is loopback-only (the health check below uses this exact
+# address) and any ROUTER_URL declared in the credential file was already
+# validated as loopback above. The URL is not a secret.
+router_url="http://127.0.0.1:8010"
 # Router must be healthy before IAchat is pointed at it. No inference is sent.
 curl -fsS --max-time 5 http://127.0.0.1:8010/health >/dev/null || {
   echo "::error::Router health check failed; IAchat was not switched."
@@ -238,7 +245,7 @@ if sudo -n test -e "$dropin"; then
   dropin_existed=1
 fi
 dropin_changed=1
-printf '[Service]\nEnvironmentFile=%s\nEnvironmentFile=/etc/iachat/google-oidc.env\nEnvironmentFile=/etc/iachat/auth.env\nEnvironment=IACHAT_BACKEND=router\n' "$router_env" | sudo -n tee "$dropin" >/dev/null
+printf '[Service]\nEnvironmentFile=%s\nEnvironmentFile=/etc/iachat/google-oidc.env\nEnvironmentFile=/etc/iachat/auth.env\nEnvironment=ROUTER_URL=%s\nEnvironment=IACHAT_BACKEND=router\n' "$router_env" "$router_url" | sudo -n tee "$dropin" >/dev/null
 sudo -n systemctl daemon-reload
 sudo -n systemctl restart iachat
 sudo -n systemctl is-active --quiet iachat
