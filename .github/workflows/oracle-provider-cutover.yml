@@ -1,0 +1,243 @@
+name: Proveedores — un único origen (entorno)
+# El Router carga primero las credenciales de su base y sólo usa las variables
+# de entorno para proveedores que no estén ya registrados. Eso hace que rotar
+# un secreto no tenga efecto. Este workflow exporta las claves de la base al
+# archivo de entorno y, opcionalmente, desactiva la persistencia del Router
+# para que /etc/router-providers.env sea la única fuente.
+on:
+  workflow_dispatch:
+    inputs:
+      switch_to_env:
+        description: "Desactivar la persistencia de credenciales del Router (quita ROUTER_MASTER_KEY)"
+        type: choice
+        options:
+          - "no"
+          - "si"
+        default: "no"
+permissions:
+  contents: read
+jobs:
+  cutover:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: oracle-production
+    steps:
+      - uses: actions/checkout@v4
+      - name: Exportar credenciales y, si se pide, desactivar la persistencia
+        env:
+          ORACLE_HOST: ${{ secrets.ORACLE_HOST }}
+          ORACLE_USER: ${{ secrets.ORACLE_USER }}
+          ORACLE_SSH_KEY: ${{ secrets.ORACLE_SSH_KEY }}
+        run: |
+          set -euo pipefail
+          bash scripts/oracle_ssh_preflight.sh --connect
+          test -n "$ORACLE_HOST" && test -n "$ORACLE_USER" && test -n "$ORACLE_SSH_KEY"
+          install -d -m 700 "$HOME/.ssh"
+          keyfile="$(mktemp "$HOME/.ssh/provider-cutover-key.XXXXXXXX")"
+          knownfile="$(mktemp "$HOME/.ssh/provider-cutover-known.XXXXXXXX")"
+          trap 'rm -f "$keyfile" "$knownfile"' EXIT
+          printf '%s\n' "$ORACLE_SSH_KEY" > "$keyfile"
+          chmod 600 "$keyfile"
+          ssh-keyscan -T 10 -t ed25519 "$ORACLE_HOST" 2>/dev/null > "$knownfile"
+          test -s "$knownfile"
+          actual="$(ssh-keygen -lf "$knownfile" -E sha256 | awk '{print $2}' | head -1)"
+          test "$actual" = 'SHA256:UDVMx6HCL8d412N+TaY4O0Ob1rGVTWI6vKmz0Dm3yyY'
+          chmod 600 "$knownfile"
+          ssh -i "$keyfile" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$knownfile" -o ConnectTimeout=15 \
+            "$ORACLE_USER@$ORACLE_HOST" "bash -s -- '${{ inputs.switch_to_env }}'" <<'REMOTE'
+          set -Eeuo pipefail
+          switch="$1"
+          wd="$(systemctl show router -p WorkingDirectory --value)"
+          rpid="$(systemctl show router -p MainPID --value)"
+          if [[ -z "$wd" || -z "$rpid" || "$rpid" == "0" ]]; then
+            echo "::error::El servicio router no está corriendo."
+            exit 1
+          fi
+          if [[ ! -x "$wd/.venv/bin/python" ]]; then
+            echo "::error::No se encontró el intérprete del Router en el workdir."
+            exit 1
+          fi
+
+          wait_health() {
+            for _ in $(seq 1 20); do
+              if curl -fsS --max-time 3 http://127.0.0.1:8010/health >/dev/null; then
+                return 0
+              fi
+              sleep 2
+            done
+            return 1
+          }
+
+          # Inventario del Router usando su propio token de servicio, leído del
+          # entorno del proceso. Nunca se imprime el token ni ninguna clave.
+          inventory() {
+            sudo -n ROUTER_PID="$rpid" python3 - <<'PYINV'
+          import json
+          import os
+          import urllib.request
+
+          env = {}
+          with open("/proc/%s/environ" % os.environ["ROUTER_PID"], "rb") as handle:
+              for item in handle.read().split(b"\0"):
+                  key, _, value = item.partition(b"=")
+                  env[key.decode("utf-8", "replace")] = value.decode("utf-8", "replace")
+          token = env.get("ROUTER_SERVICE_TOKEN", "")
+          headers = {"Authorization": "Bearer " + token} if token else {}
+          request = urllib.request.Request(
+              "http://127.0.0.1:8010/diagnostics/inventory", headers=headers)
+          with urllib.request.urlopen(request, timeout=8) as response:
+              data = json.loads(response.read())
+          for provider in data.get("providers") or []:
+              ident = provider.get("id") or provider.get("provider") or "?"
+              print("PROVIDER_STATE=%s configured=%s" % (ident, bool(provider.get("configured"))))
+          PYINV
+          }
+
+          configured_count() {
+            inventory | awk -F'configured=' '$2 == "True" {count++} END {print count+0}'
+          }
+
+          echo "CUTOVER_SWITCH=$switch"
+          before="$(configured_count)"
+          echo "CUTOVER_CONFIGURED_BEFORE=$before"
+          inventory
+
+          # 1) Exportar de la base cifrada al archivo de entorno. Idempotente:
+          # reemplaza el valor de las variables que ya existan y conserva el resto.
+          sudo -n ROUTER_PID="$rpid" ROUTER_WORKDIR="$wd" \
+            PROVIDERS_FILE=/etc/router-providers.env \
+            "$wd/.venv/bin/python" - <<'PYEXPORT'
+          import base64
+          import json
+          import os
+          import sqlite3
+          from pathlib import Path
+
+          from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+          env = {}
+          with open("/proc/%s/environ" % os.environ["ROUTER_PID"], "rb") as handle:
+              for item in handle.read().split(b"\0"):
+                  key, _, value = item.partition(b"=")
+                  env[key.decode("utf-8", "replace")] = value.decode("utf-8", "replace")
+          master = env.get("ROUTER_MASTER_KEY", "").strip()
+          workdir = Path(os.environ["ROUTER_WORKDIR"])
+          candidates = [c for c in (env.get("ROUTER_DB_FILE"), str(workdir / "router.db")) if c]
+          rows = []
+          chosen = ""
+          for candidate in candidates:
+              if not Path(candidate).is_file():
+                  continue
+              try:
+                  connection = sqlite3.connect("file:%s?mode=ro" % candidate, uri=True)
+                  rows = connection.execute(
+                      "SELECT provider_id,ciphertext,nonce FROM provider_credentials").fetchall()
+              except sqlite3.Error:
+                  continue
+              chosen = candidate
+              break
+          print("ROUTER_DB_CREDENTIAL_ROWS=%d" % len(rows))
+          if chosen:
+              print("ROUTER_DB_CREDENTIALS_SOURCE=%s" % chosen)
+          if not rows:
+              raise SystemExit(0)
+          if not master:
+              raise SystemExit("ROUTER_EXPORT=no_master_key")
+          raw = bytes.fromhex(master) if len(master) == 64 else base64.urlsafe_b64decode(
+              master + "=" * (-len(master) % 4))
+          cipher = AESGCM(raw)
+
+          # cloudflare se autentica con CLOUDFLARE_API_TOKEN; el resto sigue el
+          # contrato <PROVEEDOR>_API_KEY de .env.example del Router.
+          special = {"cloudflare": "CLOUDFLARE_API_TOKEN"}
+          target = Path(os.environ["PROVIDERS_FILE"])
+          lines = target.read_text(encoding="utf-8").splitlines() if target.is_file() else []
+          exported = []
+          for provider_id, ciphertext, nonce in rows:
+              try:
+                  plaintext = cipher.decrypt(
+                      base64.b64decode(nonce), base64.b64decode(ciphertext),
+                      provider_id.encode("utf-8"))
+              except Exception:
+                  print("ROUTER_EXPORT_SKIPPED=%s" % provider_id)
+                  continue
+              name = special.get(provider_id, provider_id.upper() + "_API_KEY")
+              lines = [line for line in lines
+                       if line.partition("=")[0].strip() != name]
+              lines.append("%s=%s" % (name, json.dumps(plaintext.decode("utf-8"))))
+              exported.append(provider_id)
+          temporary = target.parent / (target.name + ".tmp")
+          temporary.write_text("\n".join(lines) + "\n", encoding="utf-8")
+          os.chmod(temporary, 0o600)
+          os.replace(temporary, target)
+          print("ROUTER_EXPORTED_PROVIDERS=" + ",".join(sorted(exported)))
+          PYEXPORT
+
+          sudo -n systemctl restart router.service
+          if ! wait_health; then
+            echo "::error::El Router no respondió /health tras exportar las credenciales."
+            exit 1
+          fi
+          rpid="$(systemctl show router -p MainPID --value)"
+          after_export="$(configured_count)"
+          echo "CUTOVER_CONFIGURED_AFTER_EXPORT=$after_export"
+          inventory
+          if (( after_export < before )); then
+            echo "::error::Se perdieron proveedores tras exportar. No se cambia nada más."
+            exit 1
+          fi
+
+          if [[ "$switch" != "si" ]]; then
+            echo "ROUTER_CREDENTIAL_PERSISTENCE=unchanged"
+            echo "ROUTER_CUTOVER_COMPLETE=export_only"
+            exit 0
+          fi
+
+          # 2) Desactivar la persistencia: sin ROUTER_MASTER_KEY el Router no
+          # descifra la base y usa exclusivamente el entorno.
+          master_file="$(sudo -n grep -lE '^(export[[:space:]]+)?ROUTER_MASTER_KEY=' \
+            /etc/*.env /etc/router/*.env 2>/dev/null | head -1 || true)"
+          if [[ -z "$master_file" ]]; then
+            echo "ROUTER_CREDENTIAL_PERSISTENCE=already_disabled"
+          else
+            backup="$master_file.bak-provider-cutover"
+            sudo -n cp -a "$master_file" "$backup"
+            sudo -n sed -i -E '/^(export[[:space:]]+)?ROUTER_MASTER_KEY=/d' "$master_file"
+            sudo -n systemctl restart router.service
+            if ! wait_health; then
+              sudo -n cp -a "$backup" "$master_file"
+              sudo -n systemctl restart router.service
+              echo "::error::El Router no arrancó sin ROUTER_MASTER_KEY. Se restauró el archivo."
+              exit 1
+            fi
+            rpid="$(systemctl show router -p MainPID --value)"
+            if sudo -n python3 -c '
+          import sys
+          with open("/proc/%s/environ" % sys.argv[1], "rb") as fh:
+              data = fh.read().split(b"\0")
+          sys.exit(0 if any(item.startswith(b"ROUTER_MASTER_KEY=") for item in data) else 1)
+          ' "$rpid"; then
+              sudo -n cp -a "$backup" "$master_file"
+              sudo -n systemctl restart router.service
+              echo "::error::ROUTER_MASTER_KEY sigue en el proceso; se restauró el archivo."
+              exit 1
+            fi
+            echo "ROUTER_CREDENTIAL_PERSISTENCE=disabled"
+          fi
+
+          after_switch="$(configured_count)"
+          echo "CUTOVER_CONFIGURED_AFTER_SWITCH=$after_switch"
+          inventory
+          if (( after_switch < before )); then
+            if [[ -n "${backup:-}" && -e "${backup:-/nonexistent}" ]]; then
+              sudo -n cp -a "$backup" "$master_file"
+              sudo -n systemctl restart router.service
+              wait_health || true
+              echo "ROUTER_CUTOVER_ROLLBACK=restored_master_key"
+            fi
+            echo "::error::Se perdieron proveedores al desactivar la persistencia."
+            exit 1
+          fi
+          echo "ROUTER_CUTOVER_COMPLETE=env_only"
+          REMOTE
