@@ -57,7 +57,7 @@ rollback() {
       echo "::error::New release file cleanup failed; manual inspection required."
     fi
     # --checksum avoids rsync skipping changed files with identical size/mtime.
-    if ! rsync -a --checksum --exclude='.venv/' --exclude='.git/' --exclude='*.db' --exclude='*.db-*' --exclude='*.sqlite' --exclude='*.sqlite-*' --exclude='*.sqlite3' --exclude='*.sqlite3-*' --exclude='.env' --exclude='.env.*' \
+    if ! rsync -a --checksum --exclude='.venv/' --exclude='.git/' --exclude='__pycache__/' --exclude='*.db' --exclude='*.db-*' --exclude='*.sqlite' --exclude='*.sqlite-*' --exclude='*.sqlite3' --exclude='*.sqlite3-*' --exclude='.env' --exclude='.env.*' \
       "$backup/" "$app/"; then
       rollback_ok=0
       echo "::error::Previous application files could not be fully restored."
@@ -127,11 +127,17 @@ test -f "$stage/pyproject.toml"
 test -f "$stage/iachat/app.py"
 # Require the existing rollback script to be present in the release.
 test -f "$stage/scripts/rollback_release.py"
+# Root-run helpers used to compile their own modules into $app, and umask 077
+# left a root-owned 0700 __pycache__ that the deploy user cannot even open: the
+# next backup copy then dies with rsync 23. Clear that residue (bytecode only,
+# idempotent) and keep new helpers from writing it; a failure here only warns.
+sudo -n find "$app" -type d -name __pycache__ -user root -exec rm -rf -- {} + 2>/dev/null \
+  || echo "::warning::Could not clear root-owned bytecode caches under the app."
 # A partial backup copy (rsync exit 23) must name its cause: the operator does
 # not always have the job log. Emit allowlisted metadata only (paths and free
 # space), never file contents. Nothing has been replaced at this point.
 backup_log="$recovery_dir/backup-rsync.log"
-if ! rsync -a --exclude='.git/' --exclude='.venv/' --exclude='*.db' --exclude='*.db-*' --exclude='*.sqlite' --exclude='*.sqlite-*' --exclude='*.sqlite3' --exclude='*.sqlite3-*' --exclude='.env' --exclude='.env.*' "$app/" "$backup/" 2>"$backup_log"; then
+if ! rsync -a --exclude='.git/' --exclude='.venv/' --exclude='__pycache__/' --exclude='*.db' --exclude='*.db-*' --exclude='*.sqlite' --exclude='*.sqlite-*' --exclude='*.sqlite3' --exclude='*.sqlite3-*' --exclude='.env' --exclude='.env.*' "$app/" "$backup/" 2>"$backup_log"; then
   echo "::error::Rollback backup copy failed (rsync); the release was not installed."
   while IFS= read -r rsync_line; do
     echo "::error::rsync reported: ${rsync_line:0:300}"
@@ -143,7 +149,7 @@ if ! rsync -a --exclude='.git/' --exclude='.venv/' --exclude='*.db' --exclude='*
   exit 1
 fi
 # Online SQLite snapshot before additive schema changes. Private and checked.
-sudo -n env IACHAT_DB_BACKUP_TARGET="$recovery_dir/database-before.sqlite3" \
+sudo -n env PYTHONDONTWRITEBYTECODE=1 IACHAT_DB_BACKUP_TARGET="$recovery_dir/database-before.sqlite3" \
   /usr/bin/python3 "$stage/scripts/backup_iachat_db.py"
 # Verify Google OAuth credentials privately before any service change.
 # The original Google JSON is only used for consistency checks; never copied.
@@ -176,7 +182,7 @@ PY
 deployed=1
 # Same self-diagnosis for the release copy; a failure here rolls back.
 install_log="$recovery_dir/install-rsync.log"
-if ! rsync -a --checksum --exclude='.git/' --exclude='.venv/' --exclude='*.db' --exclude='*.db-*' --exclude='*.sqlite' --exclude='*.sqlite-*' --exclude='*.sqlite3' --exclude='*.sqlite3-*' --exclude='.env' --exclude='.env.*' "$stage/" "$app/" 2>"$install_log"; then
+if ! rsync -a --checksum --exclude='.git/' --exclude='.venv/' --exclude='__pycache__/' --exclude='*.db' --exclude='*.db-*' --exclude='*.sqlite' --exclude='*.sqlite-*' --exclude='*.sqlite3' --exclude='*.sqlite3-*' --exclude='.env' --exclude='.env.*' "$stage/" "$app/" 2>"$install_log"; then
   echo "::error::Release copy into the application directory failed (rsync)."
   while IFS= read -r rsync_line; do
     echo "::error::rsync reported: ${rsync_line:0:300}"
@@ -353,7 +359,7 @@ test "$(sha256sum "$app/iachat/app.py" | cut -d ' ' -f 1)" = "$expected_app_sha2
 }
 echo "IAchat release hash: verified"
 if [[ "${IACHAT_RUN_LIVE_E2E:-0}" == "1" ]]; then
-  sudo -n env IACHAT_E2E_EXPECTED_APP_SHA256="$expected_app_sha256" \
+  sudo -n env PYTHONDONTWRITEBYTECODE=1 IACHAT_E2E_EXPECTED_APP_SHA256="$expected_app_sha256" \
     /usr/bin/python3 "$app/scripts/iachat_production_e2e.py" --launch
   echo "Live free-provider E2E: PASS"
 else
@@ -366,7 +372,7 @@ if [[ -f "$stage/scripts/install_backup_timer.sh" ]]; then
     echo "Backup timer: installed (daily snapshot, retention applied)"
     # Prove the newest snapshot restores before trusting it. Non-fatal: the
     # release is already healthy and the drill touches only a temporary copy.
-    if sudo -n python3 "$app/scripts/restore_drill.py"; then
+    if sudo -n env PYTHONDONTWRITEBYTECODE=1 python3 "$app/scripts/restore_drill.py"; then
       echo "Backup restore drill: OK (temporary copy removed)"
     else
       echo "::warning::Backup restore drill failed; inspect /var/backups/iachat."
