@@ -11,11 +11,19 @@ Chat conversacional independiente de proveedores. Toda inferencia pasa por **Rou
 - memoria explícita y editable entre conversaciones;
 - control de conversaciones: renombrar, fijar, archivar, mover y exportar a PDF o Markdown;
 - acciones por mensaje: copiar, regenerar la última respuesta y editar el último turno;
+- adjuntos por turno: hasta tres documentos (PDF, DOCX, XLSX, TXT, MD, CSV, JSON, HTML) y hasta cinco imágenes (JPG, PNG, WebP) de 2 MB cada una, extraídos localmente;
+- búsqueda web acotada sobre RSS públicos, con lectura de páginas HTTPS y fuentes citadas;
+- archivos propios descargables (`.txt`, `.md`, `.csv`, `.json`, `.html`, `.pdf`, `.docx`, `.xlsx`) creados o editados desde el chat;
+- registros estructurados persistentes por usuario con exportación a Excel;
+- memoria automática conservadora de preferencias explícitas, con registro reversible;
+- búsqueda en el historial y agrupación de conversaciones por proyecto;
+- cuentas por usuario e inicio de sesión con Google (OIDC);
+- exportación completa de datos de la cuenta;
 - enlaces de sólo lectura con vencimiento y revocación;
 - cuota diaria de turnos por usuario y registro de actividad para administradores;
 - borrado de la cuenta y de todos sus datos por el propio usuario;
 - conexión exclusiva con Router por HTTP;
-- health check;
+- `GET /health`, `GET /ready` y sondeo de Router (`GET /api/router/status`);
 - tests automáticos y CI.
 
 ## Arranque
@@ -29,6 +37,24 @@ uvicorn iachat.app:app --host 0.0.0.0 --port 8000
 ```
 
 Abrí `http://localhost:8000`.
+
+### Variables de entorno
+
+| Variable | Para qué sirve |
+| --- | --- |
+| `ROUTER_URL`, `ROUTER_TOKEN` | Endpoint y token del Router. Obligatorias con `IACHAT_BACKEND=router`. |
+| `IACHAT_BACKEND` | `router` (por defecto en despliegue) o `integrated` (proveedores directos, legado). |
+| `IACHAT_DB` | Ruta del archivo SQLite. Por defecto `iachat.db`. |
+| `IACHAT_AUTH_SECRET` | Clave con la que se firma la cookie de sesión. Sin ella no se puede iniciar sesión. |
+| `IACHAT_PASSWORD` | Contraseña de recuperación de la cuenta `admin` inicial. |
+| `IACHAT_DAILY_TURN_LIMIT` | Turnos por usuario y día UTC. `150` por defecto; `0` desactiva el tope. |
+| `IACHAT_GOOGLE_CLIENT_ID`, `IACHAT_GOOGLE_CLIENT_SECRET`, `IACHAT_PUBLIC_ORIGIN` | Inicio de sesión con Google. Ver [docs/GOOGLE_OIDC.md](docs/GOOGLE_OIDC.md). |
+
+## Autenticación y cuentas
+
+Cada usuario tiene su propio historial, memorias, archivos y registros. La sesión es una cookie firmada con HMAC (`IACHAT_AUTH_SECRET`), `HttpOnly`, `Secure` y `SameSite=Lax`, válida 30 días. La cuenta `admin` puede crear, habilitar y deshabilitar cuentas desde Opciones → Administrar cuentas; el último administrador habilitado no puede borrarse.
+
+Con Google configurado aparece **Continuar con Google**: flujo OIDC Authorization Code + PKCE, con validación de firma RS256, issuer, audience, expiración, `state`, `nonce` y `sub`. La identidad se asocia sólo al `sub` verificado, nunca al email, y no fusiona cuentas existentes. La contraseña queda como método de recuperación. Sin credenciales de Google el botón no se muestra; sin `IACHAT_AUTH_SECRET` el login responde `503 auth_not_configured`.
 
 ## API
 
@@ -46,7 +72,15 @@ Abrí `http://localhost:8000`.
 - `PUT /api/conversations/{id}/title` — renombrar
 - `PUT /api/conversations/{id}/pinned?value=true` — fijar o soltar
 - `PUT /api/conversations/{id}/archived?value=true` — archivar o desarchivar
+- `PUT /api/conversations/{id}/project` — mover a un proyecto (`project`, hasta 60 caracteres; vacío = General)
+- `GET /api/conversations?project=&archived=` — filtrar por proyecto e incluir archivadas
+- `GET /api/conversations/search?q=&project=` — buscar en el historial (mínimo 2 caracteres)
 - `GET /api/conversations/{id}/export?format=md|pdf` — exportar una conversación
+- `GET /api/export` — exportar todas las conversaciones y memorias propias en JSON
+- `GET /api/files` — archivos propios
+- `POST /api/files` / `PUT /api/files/{id}` / `DELETE /api/files/{id}` — crear, editar y borrar archivos
+- `POST /api/files/generate` — generar o editar un archivo con el modelo según una instrucción
+- `GET /api/files/{id}/download` — descargar el archivo renderizado (PDF, DOCX, XLSX reales)
 - `POST /api/conversations/{id}/share` — crear un enlace de sólo lectura (`days`, 1–30)
 - `GET /api/conversations/{id}/shares` — enlaces activos
 - `DELETE /api/shares/{token}` — revocar un enlace
@@ -54,6 +88,12 @@ Abrí `http://localhost:8000`.
 - `GET /api/usage` — turnos consumidos hoy y límite vigente
 - `GET /api/audit` — actividad reciente (sólo administradores)
 - `POST /api/account/delete` — borrar la cuenta propia y sus datos
+- `GET /api/memories/automatic-log` — registro de memorias capturadas automáticamente
+- `POST /api/memories/automatic-log/{event_id}/undo` — deshacer una captura automática
+- `GET /api/router/status` — configuración, alcance y estado del Router (sólo health, no inferencia extremo a extremo)
+- `GET /ready` — `503` si falta Router o proveedores
+- `POST /auth/login`, `POST /auth/logout`, `GET /auth/status`
+- `GET /auth/google/start`, `GET /auth/google/callback` — inicio de sesión con Google
 
 ## Límite de responsabilidad
 
@@ -65,7 +105,9 @@ IAchat conversa y conserva el hilo. No selecciona proveedores, no administra cla
 
 En el despliegue real en Oracle (systemd, sin contenedor) **`/data` no existe**: es una ruta que sólo declara el `Dockerfile` y no interviene en esa instalación. La base vive en `~/Proyecto/Datos/IAchat/iachat.db` y los respaldos en `/var/backups/iachat`, ambos sobre `/dev/sda1`, el **único disco de arranque** de la VM (sin volumen adicional ni iSCSI). Ese disco sobrevive reinicios y redespliegues, pero no la terminación de la instancia. Verificado con el workflow de sólo lectura `oracle-readonly-access.yml`; ver [docs/DEPLOY_ORACLE.md](docs/DEPLOY_ORACLE.md#almacenamiento-de-la-vm-verificado).
 
-La memoria actual se guarda **explícitamente** desde el panel Memoria de la PWA. No extrae recuerdos automáticamente, ni resume conversaciones, ni promete búsqueda semántica. Hasta 30 recuerdos (máximo 6000 caracteres combinados de contexto) se envían como referencias al Router en cada mensaje. El historial guardado y los recuerdos son entidades independientes.
+La memoria se guarda **explícitamente** desde el panel Memoria de la PWA: podés escribirla vos o pedirla desde el chat con «recordá que…» / «guardá que…». Además existe una captura **automática conservadora**: si un mensaje es una preferencia estable en primera persona («prefiero…», «me gusta…», «no me gusta…», «quiero que me respondas…»), se guarda sin llamar al modelo. Esa captura descarta datos sensibles (credenciales, salud, finanzas, contacto), no reemplaza memorias ajenas al mismo tema y queda listada en Opciones → «Ver recuerdos automáticos recientes», donde se puede deshacer una por una. No resume conversaciones con el modelo ni promete búsqueda semántica. Hasta 30 recuerdos (máximo 6000 caracteres combinados de contexto) se envían como referencias al Router en cada mensaje. El historial guardado y los recuerdos son entidades independientes.
+
+El contexto largo se maneja con un **registro extractivo versionado**: las frases explícitas del usuario (decisiones, correcciones, pendientes) se citan con su mensaje de origen, y cuando el historial excede el límite se recuperan por coincidencia léxica sólo fragmentos de la misma conversación. Nada de eso se presenta como un hecho verificado ni como instrucción.
 
 **Seguridad:** habilitar `IACHAT_PASSWORD` y `IACHAT_AUTH_SECRET` (valor secreto fuerte) y usar HTTPS en producción. El acceso sin configurar contraseña deja las API privadas sin autenticación. Nunca publicar claves ni el archivo SQLite.
 
