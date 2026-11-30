@@ -8,22 +8,54 @@ logger = logging.getLogger("iachat.free_providers")
 
 
 CONTINUATION_PROMPT = (
-    "Continuá tu respuesta exactamente donde quedó. No repitas lo ya escrito, no agregues "
-    "preámbulo, títulos ni saludos: seguí el mismo formato y terminá la idea."
+    "Continuá tu respuesta exactamente donde quedó: no repitas lo ya escrito ni agregues "
+    "preámbulo, títulos o saludos. Seguí el mismo formato, cerrá lo que quedó abierto y "
+    "terminá respondiendo en una frase el dato concreto que pidió el usuario."
 )
+
+# Sent with every chat request: the questionnaire. Without it the model tends to
+# build a long table of context and never reach the number that was asked for.
+ANSWER_SHAPE_GUIDANCE = (
+    "Instrucción de IAchat: contestá primero, en la primera frase, el dato concreto que "
+    "pidió el usuario (una duración, un precio, una cantidad, un sí o un no). Después, solo "
+    "si hace falta, agregá el detalle en pocas líneas. No armes tablas ni listas largas "
+    "salvo que el usuario las pida o que haya que comparar varios ítems: cuando pide un "
+    "solo dato, alcanzan una o dos frases. Si no tenés el dato exacto, dá el rango más "
+    "razonable y aclaralo en una línea, en lugar de enumerar todo lo que rodea la pregunta."
+)
+
+
+def _open_tail(text: str, opener: str, closer: str) -> bool:
+    """True when ``opener`` is left unclosed at the end of the answer.
+
+    Only the tail counts: prose that quotes an unbalanced bracket early on is a
+    finished answer, while a marker open right before the cut is a truncation.
+    """
+    if text.count(opener) <= text.count(closer):
+        return False
+    tail = text[text.rfind(opener) + len(opener):]
+    return closer not in tail and len(tail) <= 200
 
 
 def _looks_truncated(text: str) -> bool:
     """True when the answer stops mid-phrase, as a token limit would leave it.
 
-    A sentence that merely ends in a number ("total: 9") stays untouched: the
-    signal is a closing marker still open (odd ``**`` or code fence), which is
-    what a cut inside formatted text leaves behind.
+    A sentence that merely ends in a number ("total: 9") stays untouched. The
+    signal is structure left open by the cut: odd ``**`` or code fence, an
+    unclosed bracket at the tail, or a markdown table row cut mid-cell.
     """
     body = text.rstrip()
-    if not body or not (body[-1].isalnum() or body[-1] in ",;"):
+    if not body:
         return False
-    return body.count("**") % 2 == 1 or body.count("```") % 2 == 1
+    if body.count("**") % 2 == 1 or body.count("```") % 2 == 1:
+        return True
+    # A finished sentence settles it: quoting an unbalanced bracket is not a cut.
+    if body.endswith((".", "!", "?", "…", "»", '"', "'")):
+        return False
+    if _open_tail(body, "(", ")") or _open_tail(body, "[", "]"):
+        return True
+    last_line = body.splitlines()[-1].strip()
+    return last_line.startswith("|") and not last_line.endswith("|")
 
 
 def _join_continuation(head: str, tail: str) -> str:
@@ -34,7 +66,7 @@ def _join_continuation(head: str, tail: str) -> str:
     for size in range(min(len(head), len(piece), 200), 0, -1):
         if head.endswith(piece[:size]):
             return head + piece[size:]
-    if head.endswith((" ", "\n")):
+    if head.endswith((" ", "\n", "(", "[", "«", "¡", "¿")):
         return head + piece
     return head + " " + piece
 
@@ -61,9 +93,11 @@ class RouterFirstBackend:
             "idioma porque cambie el proveedor o el modelo."
         )
         conversational_guidance = ("Interpretá errores de tipeo y referencias implícitas usando el contexto conversacional. No exijas aclaraciones si la intención es clara. Distinguí hechos observados de inferencias; no inventes detalles visuales ni afirmes datos inciertos como hechos. Si el usuario corrige algo, incorporá la corrección sin perder el hilo.")
-        context = language_guidance + "\n" + conversational_guidance + ("\n" + "\n".join(
-            item["content"] for item in messages[:-1] if item.get("role") == "system"
-        ) if any(item.get("role") == "system" for item in messages[:-1]) else "")
+        # Order matters: language, conversational reading, answer shape, then the
+        # user's own system-level context (memories, project instructions).
+        context_parts = [language_guidance, conversational_guidance, ANSWER_SHAPE_GUIDANCE]
+        context_parts += [item["content"] for item in messages[:-1] if item.get("role") == "system"]
+        context = "\n".join(part for part in context_parts if part)
         conversation = [
             {"role": item["role"], "content": item["content"]}
             for item in messages[:-1]
