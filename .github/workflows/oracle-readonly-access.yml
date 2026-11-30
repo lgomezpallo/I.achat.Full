@@ -52,4 +52,30 @@ jobs:
             port="${port:-8001}"
             printf "IAchat_HTTP="
             curl -s -o /dev/null -w "%{http_code}\n" --max-time 3 "http://127.0.0.1:$port/ready"
+            # Volumen de datos (sólo lectura): dónde vive la base y qué la sostiene.
+            # Sin contenido de la base: rutas, dispositivos y uso de disco.
+            ipid="$(systemctl show iachat -p MainPID --value 2>/dev/null || true)"
+            db=""
+            if [ -n "$ipid" ] && [ "$ipid" != "0" ]; then
+              icwd="$(readlink "/proc/$ipid/cwd" 2>/dev/null || true)"
+              iset="$(sudo -n cat "/proc/$ipid/environ" 2>/dev/null | tr "\0" "\n" | sed -n "s/^IACHAT_DB=//p" | head -1 || true)"
+              case "$iset" in
+                /*) db="$iset" ;;
+                "") db="${icwd:-/nonexistent}/iachat.db" ;;
+                *) db="${icwd:-/nonexistent}/$iset" ;;
+              esac
+            fi
+            printf "DATA_DB=%s\n" "${db:-unknown}"
+            printf "DATA_DB_PRESENT=%s\n" "$([ -n "$db" ] && sudo -n test -f "$db" && echo yes || echo no)"
+            printf "DATA_DB_SYMLINK=%s\n" "$([ -n "$db" ] && [ -L "$db" ] && echo yes || echo no)"
+            printf "DATA_DB_MOUNT=%s\n" "$([ -n "$db" ] && findmnt -no SOURCE,FSTYPE -T "$db" 2>/dev/null | head -1 || true)"
+            printf "DATA_HOME_MOUNT=%s\n" "$(findmnt -no SOURCE,FSTYPE -T /home/ubuntu 2>/dev/null | head -1 || true)"
+            printf "DATA_ROOT_MOUNT=%s\n" "$(findmnt -no SOURCE,FSTYPE -T / 2>/dev/null | head -1 || true)"
+            printf "DATA_BACKUP_MOUNT=%s\n" "$(findmnt -no SOURCE,FSTYPE -T /var/backups/iachat 2>/dev/null | head -1 || echo not_created)"
+            printf "DATA_PATH_PRESENT=%s\n" "$([ -e /data ] && echo yes || echo no)"
+            printf "DATA_PATH_MOUNT=%s\n" "$([ -e /data ] && { findmnt -no SOURCE,FSTYPE -T /data 2>/dev/null | head -1 || echo same_as_root; } || echo absent)"
+            printf "DISK_LAYOUT=%s\n" "$(lsblk -dnro NAME,SIZE,TYPE,MOUNTPOINT 2>/dev/null | paste -sd ";" - || true)"
+            printf "DISK_USAGE=%s\n" "$(df -h --output=source,fstype,size,used,avail,pcent,target / /home/ubuntu /var/backups 2>/dev/null | tail -n +2 | paste -sd ";" - || true)"
+            printf "OCI_BLOCK_VOLUMES=%s\n" "$(ls /dev/oracleoci 2>/dev/null | paste -sd "," - || true)"
+            printf "ISCSI_SESSIONS=%s\n" "$(sudo -n iscsiadm -m session 2>/dev/null | wc -l || echo unknown)"
           '
