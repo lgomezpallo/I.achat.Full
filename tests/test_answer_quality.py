@@ -27,6 +27,8 @@ def test_question_about_duration_answered_with_distances_is_repaired():
     assert refine(question, answer, ask) == "Unas 9 h de viaje, con el último tramo lento."
     assert "falta duración" in asked[0]
     assert "primera frase" in asked[0]
+    # Pressing for a datum must not invite an invented value.
+    assert "nunca inventes" in asked[0]
 
 
 def test_answer_that_already_gives_the_datum_is_not_repaired():

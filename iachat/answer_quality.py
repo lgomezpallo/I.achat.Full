@@ -82,7 +82,9 @@ REPAIR_PREAMBLE = (
     "Tu respuesta anterior no entrega lo que se pidió: {detalle}. Volvé a contestar la "
     "misma pregunta desde cero, empezando en la primera frase por ese dato exacto, con el "
     "valor concreto y su unidad. Sé breve: una o dos frases, sin tablas ni listas largas "
-    "salvo que el usuario las haya pedido. No repitas el análisis anterior."
+    "salvo que el usuario las haya pedido. No repitas el análisis anterior. Si el dato no "
+    "se puede establecer con certeza, decí que no lo tenés y por qué: nunca inventes un "
+    "valor solo para cumplir el formato."
 )
 
 
