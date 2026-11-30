@@ -19,7 +19,11 @@ Chat conversacional independiente de proveedores. Toda inferencia pasa por **Rou
 - búsqueda en el historial y agrupación de conversaciones por proyecto;
 - cuentas por usuario e inicio de sesión con Google (OIDC);
 - exportación completa de datos de la cuenta;
-- enlaces de sólo lectura con vencimiento y revocación;
+- enlaces de sólo lectura con vencimiento y revocación, de una conversación o de un mensaje suelto;
+- notas rápidas, recordatorios con vencimiento y plantillas de mensaje, por usuario;
+- instrucciones permanentes por proyecto, aplicadas como configuración del usuario;
+- dictado por voz y lectura en voz alta con las voces del navegador (el audio no sale del dispositivo);
+- `GET /metrics` con contadores agregados, sin identidades ni contenido;
 - cuota diaria de turnos por usuario y registro de actividad para administradores;
 - borrado de la cuenta y de todos sus datos por el propio usuario;
 - conexión exclusiva con Router por HTTP;
@@ -81,10 +85,15 @@ Con Google configurado aparece **Continuar con Google**: flujo OIDC Authorizatio
 - `POST /api/files` / `PUT /api/files/{id}` / `DELETE /api/files/{id}` — crear, editar y borrar archivos
 - `POST /api/files/generate` — generar o editar un archivo con el modelo según una instrucción
 - `GET /api/files/{id}/download` — descargar el archivo renderizado (PDF, DOCX, XLSX reales)
-- `POST /api/conversations/{id}/share` — crear un enlace de sólo lectura (`days`, 1–30)
+- `POST /api/conversations/{id}/share` — crear un enlace de sólo lectura (`days`, 1–30; `message_index` opcional para compartir un solo mensaje)
 - `GET /api/conversations/{id}/shares` — enlaces activos
 - `DELETE /api/shares/{token}` — revocar un enlace
 - `GET /share/{token}` — página pública de sólo lectura (sin sesión)
+- `GET /api/notes` / `POST /api/notes` / `PUT /api/notes/{id}` / `DELETE /api/notes/{id}` — notas rápidas
+- `GET /api/reminders?include_done=` / `POST /api/reminders` / `PUT /api/reminders/{id}` / `PUT /api/reminders/{id}/done?value=` / `DELETE /api/reminders/{id}` — recordatorios (`due` en formato `YYYY-MM-DD`)
+- `GET /api/templates` / `POST /api/templates` / `DELETE /api/templates/{id}` — plantillas de mensaje (`title`, `body`)
+- `GET /api/project-instructions?project=` / `PUT /api/project-instructions` — instrucciones permanentes por proyecto (`project` vacío = General)
+- `GET /metrics` — contadores agregados en formato Prometheus, sin sesión y sin datos personales
 - `GET /api/usage` — turnos consumidos hoy y límite vigente
 - `GET /api/audit` — actividad reciente (sólo administradores)
 - `POST /api/account/delete` — borrar la cuenta propia y sus datos
@@ -136,4 +145,10 @@ Cada usuario puede borrar su cuenta y todos sus datos desde Opciones. Se exige e
 
 ## Enlaces para compartir
 
-Desde el menú (⋯) de una conversación se crea un enlace de sólo lectura válido entre 1 y 30 días. `/share/{token}` es público para quien tenga el enlace, no pide sesión y muestra el texto escapado, sin HTML ni scripts. El autor puede revocarlo antes del vencimiento; al borrar la conversación también se revocan sus enlaces. No compartas enlaces de conversaciones con información sensible.
+Desde el menú (⋯) de una conversación se crea un enlace de sólo lectura válido entre 1 y 30 días. `/share/{token}` es público para quien tenga el enlace, no pide sesión y muestra el texto escapado, sin HTML ni scripts. El autor puede revocarlo antes del vencimiento; al borrar la conversación también se revocan sus enlaces. Compartir un mensaje suelto (acción «Compartir» debajo de una respuesta) genera un enlace que muestra sólo ese mensaje y ni siquiera el título de la conversación. No compartas enlaces de conversaciones con información sensible.
+
+## Notas, recordatorios, plantillas e instrucciones
+
+En Opciones están las notas rápidas, los recordatorios (con fecha de vencimiento opcional y vista de pendientes), las plantillas de mensaje y las instrucciones del proyecto activo. Todo se guarda por usuario en SQLite, se puede editar o borrar y desaparece al borrar la cuenta. Las notas y recordatorios no se envían al modelo: sólo entran al chat si los insertás como texto. Las instrucciones de proyecto sí se agregan al contexto como configuración del usuario, no como reglas del sistema. Los recordatorios se avisan dentro de la app cuando la fecha llegó; no envían notificaciones push ni correo.
+
+El dictado usa el reconocimiento de voz del navegador y la lectura en voz alta su `speechSynthesis`; si el navegador no las soporta, el botón correspondiente no aparece. IAchat no recibe ni almacena audio.
