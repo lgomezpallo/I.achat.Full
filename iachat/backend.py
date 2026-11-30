@@ -4,6 +4,12 @@ import logging
 import time
 import httpx
 
+from .answer_quality import (
+    looks_truncated as _looks_truncated,  # compat: tests import it from here
+    refine,
+    wants_structured_output,
+)
+
 logger = logging.getLogger("iachat.free_providers")
 
 
@@ -23,39 +29,6 @@ ANSWER_SHAPE_GUIDANCE = (
     "solo dato, alcanzan una o dos frases. Si no tenés el dato exacto, dá el rango más "
     "razonable y aclaralo en una línea, en lugar de enumerar todo lo que rodea la pregunta."
 )
-
-
-def _open_tail(text: str, opener: str, closer: str) -> bool:
-    """True when ``opener`` is left unclosed at the end of the answer.
-
-    Only the tail counts: prose that quotes an unbalanced bracket early on is a
-    finished answer, while a marker open right before the cut is a truncation.
-    """
-    if text.count(opener) <= text.count(closer):
-        return False
-    tail = text[text.rfind(opener) + len(opener):]
-    return closer not in tail and len(tail) <= 200
-
-
-def _looks_truncated(text: str) -> bool:
-    """True when the answer stops mid-phrase, as a token limit would leave it.
-
-    A sentence that merely ends in a number ("total: 9") stays untouched. The
-    signal is structure left open by the cut: odd ``**`` or code fence, an
-    unclosed bracket at the tail, or a markdown table row cut mid-cell.
-    """
-    body = text.rstrip()
-    if not body:
-        return False
-    if body.count("**") % 2 == 1 or body.count("```") % 2 == 1:
-        return True
-    # A finished sentence settles it: quoting an unbalanced bracket is not a cut.
-    if body.endswith((".", "!", "?", "…", "»", '"', "'")):
-        return False
-    if _open_tail(body, "(", ")") or _open_tail(body, "[", "]"):
-        return True
-    last_line = body.splitlines()[-1].strip()
-    return last_line.startswith("|") and not last_line.endswith("|")
 
 
 def _join_continuation(head: str, tail: str) -> str:
@@ -104,7 +77,22 @@ class RouterFirstBackend:
             if item.get("role") in ("user", "assistant") and item.get("content")
         ]
         answer = self._route(url, token, messages[-1]["content"], context, conversation, images)
-        return self._complete(answer, url, token, context, conversation)
+        answer = self._complete(answer, url, token, context, conversation)
+
+        # The Router answers in one pass. Verify the answer delivers the datum
+        # the question asked for and ask for one directed repair when it does
+        # not, instead of showing an answer that never reaches the point.
+        def ask(instruction: str, head: str = answer) -> str:
+            return self._route(
+                url, token, instruction, context,
+                [*conversation,
+                 {"role": "assistant", "content": head},
+                 {"role": "user", "content": instruction}],
+                None,
+            )
+
+        return refine(messages[-1]["content"], answer, ask,
+                      structured=wants_structured_output(messages))
 
     def _route(self, url: str, token: str, task: str, context: str,
                conversation: list[dict[str, str]], images: list[str] | None) -> str:
@@ -269,6 +257,21 @@ class ProviderBackend:
                 {"type": "text", "text": last["content"]},
                 *({"type": "image_url", "image_url": {"url": src}} for src in images),
             ]
+        answer = self._dispatch(prepared, bool(images))
+
+        # Same check the Router path uses: an answer that never reaches the
+        # asked datum is repaired once, and a failed repair keeps the original.
+        def ask(instruction: str, head: str = answer) -> str:
+            return self._dispatch(prepared + [
+                {"role": "assistant", "content": head},
+                {"role": "user", "content": instruction},
+            ], bool(images))
+
+        return refine(messages[-1]["content"], answer, ask,
+                      structured=wants_structured_output(messages))
+
+    def _dispatch(self, prepared: list[dict], vision: bool = False) -> str:
+        """Send prepared messages through the allowlisted providers, in order."""
         temporary_failure = False
         attempted = False
         for name, env, base, defaults in self.PROVIDERS:
@@ -277,7 +280,7 @@ class ProviderBackend:
                 continue
             # Never send a request to an arbitrary model from *_MODELS or
             # *_VISION_MODEL; paid models must not reach the network.
-            models = self._eligible_models(name, defaults, images=bool(images))
+            models = self._eligible_models(name, defaults, images=vision)
             if not models:
                 continue
             attempted = True
@@ -321,7 +324,7 @@ class ProviderBackend:
                     )
                     temporary_failure = True
                     continue
-        if images and not attempted and any(os.getenv(env, "").strip() for _, env, _, _ in self.PROVIDERS):
+        if vision and not attempted and any(os.getenv(env, "").strip() for _, env, _, _ in self.PROVIDERS):
             raise RuntimeError("vision_not_configured")
         if not attempted:
             raise RuntimeError("providers_not_configured")

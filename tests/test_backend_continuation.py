@@ -22,8 +22,10 @@ def run(monkeypatch, texts, ok=False):
         return Reply(texts[len(calls) - 1])
 
     monkeypatch.setattr(module.httpx, "post", fake_post)
+    # A neutral question: these tests cover the continuation layer, and an
+    # answer-level datum check would add its own call (see test_answer_quality).
     answer = RouterFirstBackend("https://router.example", token="t").answer(
-        [{"role": "user", "content": "¿Cuánto tarda el viaje?"}]
+        [{"role": "user", "content": "Contame el itinerario del viaje."}]
     )
     return answer, calls
 
