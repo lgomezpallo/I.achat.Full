@@ -86,6 +86,45 @@ class ConversationStore:
             "CREATE INDEX IF NOT EXISTS idx_conversation_shares_lookup "
             "ON conversation_shares(owner, conversation_id)"
         )
+        # A share may cover a single message. NULL keeps the historical
+        # whole-conversation behaviour for links created before this column.
+        share_cols = {c[1] for c in self._db.execute("PRAGMA table_info(conversation_shares)")}
+        if "message_index" not in share_cols:
+            self._db.execute("ALTER TABLE conversation_shares ADD COLUMN message_index INTEGER")
+        # Personal productivity rows. They are owner-scoped and never sent to
+        # a model unless the user explicitly inserts their text in a message.
+        self._db.execute(
+            "CREATE TABLE IF NOT EXISTS quick_notes ("
+            "id TEXT PRIMARY KEY, owner TEXT NOT NULL, content TEXT NOT NULL, "
+            "created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)"
+        )
+        self._db.execute(
+            "CREATE INDEX IF NOT EXISTS idx_quick_notes_owner "
+            "ON quick_notes(owner, updated_at DESC)"
+        )
+        # due is a calendar date (YYYY-MM-DD), not an instant: a reminder must
+        # not move to another day because of a server timezone.
+        self._db.execute(
+            "CREATE TABLE IF NOT EXISTS reminders ("
+            "id TEXT PRIMARY KEY, owner TEXT NOT NULL, content TEXT NOT NULL, "
+            "due TEXT NOT NULL DEFAULT '', done INTEGER NOT NULL DEFAULT 0, "
+            "created_at INTEGER NOT NULL)"
+        )
+        self._db.execute(
+            "CREATE INDEX IF NOT EXISTS idx_reminders_owner "
+            "ON reminders(owner, done, due)"
+        )
+        self._db.execute(
+            "CREATE TABLE IF NOT EXISTS prompt_templates ("
+            "id TEXT PRIMARY KEY, owner TEXT NOT NULL, title TEXT NOT NULL, "
+            "body TEXT NOT NULL, created_at INTEGER NOT NULL)"
+        )
+        self._db.execute(
+            "CREATE TABLE IF NOT EXISTS project_instructions ("
+            "owner TEXT NOT NULL, project TEXT NOT NULL, "
+            "instructions TEXT NOT NULL, updated_at INTEGER NOT NULL, "
+            "PRIMARY KEY(owner, project))"
+        )
         self._db.commit()
         self._lock = Lock()
 
@@ -843,9 +882,12 @@ class ConversationStore:
 
     # --- Read-only share links -------------------------------------------
 
-    def create_share(self, conversation_id: str, owner: str, days: int = 7) -> dict | None:
+    def create_share(self, conversation_id: str, owner: str, days: int = 7,
+                     message_index: int | None = None) -> dict | None:
         if type(days) is not int or not 1 <= days <= 30:
             raise ValueError("invalid_share_days")
+        if message_index is not None and (type(message_index) is not int or message_index < 0):
+            raise ValueError("invalid_message_index")
         if not self.exists(conversation_id, owner):
             return None
         token = secrets.token_urlsafe(24)
@@ -853,27 +895,30 @@ class ConversationStore:
         expires_at = now + days * 86400
         with self._lock:
             self._db.execute(
-                "INSERT INTO conversation_shares(token,conversation_id,owner,created_at,expires_at) "
-                "VALUES(?,?,?,?,?)", (token, conversation_id, owner, now, expires_at))
+                "INSERT INTO conversation_shares(token,conversation_id,owner,created_at,expires_at,message_index) "
+                "VALUES(?,?,?,?,?,?)", (token, conversation_id, owner, now, expires_at, message_index))
             self._db.commit()
-        return {"token": token, "created_at": now, "expires_at": expires_at, "days": days}
+        return {"token": token, "created_at": now, "expires_at": expires_at,
+                "days": days, "message_index": message_index}
 
     def active_shares(self, conversation_id: str, owner: str) -> list[dict]:
         now = int(time.time())
         with self._lock:
             rows = self._db.execute(
-                "SELECT token,created_at,expires_at FROM conversation_shares "
+                "SELECT token,created_at,expires_at,message_index FROM conversation_shares "
                 "WHERE conversation_id=? AND owner=? AND revoked=0 AND expires_at>? "
                 "ORDER BY created_at DESC", (conversation_id, owner, now)).fetchall()
-        return [{"token": r[0], "created_at": r[1], "expires_at": r[2]} for r in rows]
+        return [{"token": r[0], "created_at": r[1], "expires_at": r[2],
+                 "message_index": r[3]} for r in rows]
 
     def get_share(self, token: str) -> dict | None:
         now = int(time.time())
         with self._lock:
             row = self._db.execute(
-                "SELECT conversation_id,owner,expires_at FROM conversation_shares "
+                "SELECT conversation_id,owner,expires_at,message_index FROM conversation_shares "
                 "WHERE token=? AND revoked=0 AND expires_at>?", (token, now)).fetchone()
-        return {"conversation_id": row[0], "owner": row[1], "expires_at": row[2]} if row else None
+        return {"conversation_id": row[0], "owner": row[1], "expires_at": row[2],
+                "message_index": row[3]} if row else None
 
     def revoke_share(self, token: str, owner: str) -> bool:
         with self._lock:
@@ -882,6 +927,151 @@ class ConversationStore:
                 (token, owner))
             self._db.commit()
             return cursor.rowcount > 0
+
+    # --- Quick notes, reminders, templates and project instructions -------
+
+    def list_notes(self, owner: str = "admin") -> list[dict]:
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT id,content,created_at,updated_at FROM quick_notes "
+                "WHERE owner=? ORDER BY updated_at DESC, rowid DESC", (owner,)).fetchall()
+        return [{"id": r[0], "content": r[1], "created_at": r[2], "updated_at": r[3]}
+                for r in rows]
+
+    def save_note(self, note_id: str, content: str, owner: str = "admin") -> dict:
+        """Create or update one owner-scoped note; never touches another owner's."""
+        now = int(time.time())
+        with self._lock, self._db:
+            self._db.execute("BEGIN IMMEDIATE")
+            row = self._db.execute(
+                "SELECT 1 FROM quick_notes WHERE id=? AND owner=?", (note_id, owner)).fetchone()
+            if row is None:
+                self._db.execute(
+                    "INSERT INTO quick_notes(id,owner,content,created_at,updated_at) VALUES(?,?,?,?,?)",
+                    (note_id, owner, content, now, now))
+            else:
+                self._db.execute(
+                    "UPDATE quick_notes SET content=?,updated_at=? WHERE id=? AND owner=?",
+                    (content, now, note_id, owner))
+        return {"id": note_id, "content": content, "updated_at": now}
+
+    def delete_note(self, note_id: str, owner: str = "admin") -> bool:
+        with self._lock:
+            cursor = self._db.execute(
+                "DELETE FROM quick_notes WHERE id=? AND owner=?", (note_id, owner))
+            self._db.commit()
+            return cursor.rowcount > 0
+
+    def list_reminders(self, owner: str = "admin", include_done: bool = True) -> list[dict]:
+        query = "SELECT id,content,due,done,created_at FROM reminders WHERE owner=?"
+        if not include_done:
+            query += " AND done=0"
+        # Pending first, dated before undated, earliest due date first.
+        query += (" ORDER BY done ASC, CASE WHEN due='' THEN 1 ELSE 0 END ASC, "
+                  "due ASC, created_at DESC")
+        with self._lock:
+            rows = self._db.execute(query, (owner,)).fetchall()
+        return [{"id": r[0], "content": r[1], "due": r[2], "done": bool(r[3]),
+                 "created_at": r[4]} for r in rows]
+
+    def save_reminder(self, reminder_id: str, content: str, due: str = "",
+                      owner: str = "admin") -> dict:
+        """Upsert text and date only; completion stays an explicit action."""
+        with self._lock, self._db:
+            self._db.execute("BEGIN IMMEDIATE")
+            row = self._db.execute(
+                "SELECT 1 FROM reminders WHERE id=? AND owner=?", (reminder_id, owner)).fetchone()
+            if row is None:
+                self._db.execute(
+                    "INSERT INTO reminders(id,owner,content,due,done,created_at) VALUES(?,?,?,?,0,?)",
+                    (reminder_id, owner, content, due, int(time.time())))
+            else:
+                self._db.execute(
+                    "UPDATE reminders SET content=?,due=? WHERE id=? AND owner=?",
+                    (content, due, reminder_id, owner))
+        return {"id": reminder_id, "content": content, "due": due}
+
+    def set_reminder_done(self, reminder_id: str, value: bool, owner: str = "admin") -> bool:
+        with self._lock:
+            cursor = self._db.execute(
+                "UPDATE reminders SET done=? WHERE id=? AND owner=?",
+                (int(bool(value)), reminder_id, owner))
+            self._db.commit()
+            return cursor.rowcount > 0
+
+    def delete_reminder(self, reminder_id: str, owner: str = "admin") -> bool:
+        with self._lock:
+            cursor = self._db.execute(
+                "DELETE FROM reminders WHERE id=? AND owner=?", (reminder_id, owner))
+            self._db.commit()
+            return cursor.rowcount > 0
+
+    def list_templates(self, owner: str = "admin") -> list[dict]:
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT id,title,body,created_at FROM prompt_templates "
+                "WHERE owner=? ORDER BY created_at DESC, rowid DESC", (owner,)).fetchall()
+        return [{"id": r[0], "title": r[1], "body": r[2], "created_at": r[3]}
+                for r in rows]
+
+    def save_template(self, template_id: str, title: str, body: str,
+                      owner: str = "admin") -> dict:
+        with self._lock:
+            self._db.execute(
+                "INSERT INTO prompt_templates(id,owner,title,body,created_at) VALUES(?,?,?,?,?) "
+                "ON CONFLICT(id) DO UPDATE SET title=excluded.title, body=excluded.body "
+                "WHERE prompt_templates.owner=excluded.owner",
+                (template_id, owner, title, body, int(time.time())))
+            self._db.commit()
+        return {"id": template_id, "title": title, "body": body}
+
+    def delete_template(self, template_id: str, owner: str = "admin") -> bool:
+        with self._lock:
+            cursor = self._db.execute(
+                "DELETE FROM prompt_templates WHERE id=? AND owner=?", (template_id, owner))
+            self._db.commit()
+            return cursor.rowcount > 0
+
+    def project_instructions(self, owner: str = "admin", project: str = "") -> str:
+        with self._lock:
+            row = self._db.execute(
+                "SELECT instructions FROM project_instructions WHERE owner=? AND project=?",
+                (owner, project)).fetchone()
+        return row[0] if row else ""
+
+    def set_project_instructions(self, owner: str, project: str, instructions: str) -> None:
+        """Empty text deletes the row, so "General" can go back to having none."""
+        with self._lock, self._db:
+            self._db.execute("BEGIN IMMEDIATE")
+            if instructions.strip():
+                self._db.execute(
+                    "INSERT INTO project_instructions(owner,project,instructions,updated_at) "
+                    "VALUES(?,?,?,?) ON CONFLICT(owner,project) DO UPDATE SET "
+                    "instructions=excluded.instructions, updated_at=excluded.updated_at",
+                    (owner, project, instructions, int(time.time())))
+            else:
+                self._db.execute(
+                    "DELETE FROM project_instructions WHERE owner=? AND project=?",
+                    (owner, project))
+
+    # --- Aggregate metrics ------------------------------------------------
+
+    def metrics_counts(self) -> dict[str, int]:
+        """Counts only: never message text, identities or URLs."""
+        with self._lock:
+            def count(query: str, params: tuple = ()) -> int:
+                return int(self._db.execute(query, params).fetchone()[0])
+            return {
+                "conversations": count("SELECT COUNT(*) FROM conversations"),
+                "users_enabled": count("SELECT COUNT(*) FROM users WHERE enabled=1"),
+                "memories": count("SELECT COUNT(*) FROM memories"),
+                "quick_notes": count("SELECT COUNT(*) FROM quick_notes"),
+                "reminders_pending": count("SELECT COUNT(*) FROM reminders WHERE done=0"),
+                "prompt_templates": count("SELECT COUNT(*) FROM prompt_templates"),
+                "active_shares": count(
+                    "SELECT COUNT(*) FROM conversation_shares WHERE revoked=0 AND expires_at>?",
+                    (int(time.time()),)),
+            }
 
     def conversation_title(self, conversation_id: str, owner: str = "admin") -> str:
         with self._lock:
@@ -925,6 +1115,10 @@ class ConversationStore:
                 ("conversation_summary_state", "owner"),
                 ("usage_daily", "owner"),
                 ("conversation_shares", "owner"),
+                ("quick_notes", "owner"),
+                ("reminders", "owner"),
+                ("prompt_templates", "owner"),
+                ("project_instructions", "owner"),
                 ("audit_log", "owner"),
                 ("oidc_identities", "username"),
             ):

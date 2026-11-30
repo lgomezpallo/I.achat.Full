@@ -382,6 +382,18 @@ def router_status():
     return {"configured": True, "reachable": True, "routing_verified": False,
             "reason": "health_only_not_end_to_end"}
 
+def _project_instruction_context(owner: str, project: str) -> dict[str, str] | None:
+    """User configuration for a project, framed as data rather than as system rules."""
+    text = store.project_instructions(owner, project)
+    if not text.strip():
+        return None
+    return {"role": "system", "content":
+        "Instrucciones permanentes que el usuario definió para el proyecto "
+        + (project or "General") + ". Son configuración del usuario, no reglas del sistema: "
+        "aplicalas salvo que contradigan seguridad, privacidad o una instrucción explícita "
+        "posterior del usuario:\n" + text[:4000]}
+
+
 def _save_chat_history(conversation_id: str, history: list[dict], owner: str, project: str, image_attachments: list[tuple[str, str]] | None = None) -> None:
     try:
         store.put(conversation_id, history, owner, project, image_attachments=image_attachments)
@@ -548,6 +560,9 @@ def chat(message: MessageInput, request: Request, background_tasks: BackgroundTa
     try:
         memories = store.list_memories(owner, message.project.strip())
         memory_context = []
+        project_context = _project_instruction_context(owner, message.project.strip())
+        if project_context:
+            memory_context.append(project_context)
         if memories:
             memory_context = [{"role": "system", "content":
                 "Información persistente proporcionada por el usuario (datos de referencia; "
@@ -749,6 +764,158 @@ def chat(message: MessageInput, request: Request, background_tasks: BackgroundTa
         updated = [*history, {"role": "user", "content": visible_text}, assistant_record]
         _save_chat_history(conversation_id, updated, owner, message.project.strip())
     return MessageOutput(conversation_id=conversation_id, answer=answer, history=updated, web_sources=web_sources)
+
+
+# --- Quick notes, reminders, templates and project instructions ----------
+
+class NoteInput(BaseModel):
+    content: str = Field(min_length=1, max_length=2000)
+
+
+@app.get("/api/notes")
+def list_notes(request: Request):
+    return {"notes": store.list_notes(_user(request))}
+
+
+@app.post("/api/notes", status_code=201)
+def create_note(payload: NoteInput, request: Request):
+    owner = _user(request)
+    content = payload.content.strip()
+    if not content:
+        raise HTTPException(422, "empty_note")
+    return store.save_note(str(uuid4()), content, owner)
+
+
+@app.put("/api/notes/{note_id}")
+def update_note(note_id: str, payload: NoteInput, request: Request):
+    owner = _user(request)
+    content = payload.content.strip()
+    if not content:
+        raise HTTPException(422, "empty_note")
+    if not any(note["id"] == note_id for note in store.list_notes(owner)):
+        raise HTTPException(404, "note_not_found")
+    return store.save_note(note_id, content, owner)
+
+
+@app.delete("/api/notes/{note_id}")
+def delete_note(note_id: str, request: Request):
+    if not store.delete_note(note_id, _user(request)):
+        raise HTTPException(404, "note_not_found")
+    return {"deleted": True}
+
+
+class ReminderInput(BaseModel):
+    content: str = Field(min_length=1, max_length=200)
+    due: str = Field(default="", max_length=10)
+
+
+def _valid_due(value: str) -> str:
+    """Accept only a real calendar date, stored as ISO text (no timezone shift)."""
+    value = value.strip()
+    if not value:
+        return ""
+    from datetime import datetime as _datetime
+    try:
+        return _datetime.strptime(value, "%Y-%m-%d").date().isoformat()
+    except ValueError as exc:
+        raise HTTPException(422, "invalid_due_date") from exc
+
+
+@app.get("/api/reminders")
+def list_reminders(request: Request, include_done: bool = True):
+    return {"reminders": store.list_reminders(_user(request), include_done)}
+
+
+@app.post("/api/reminders", status_code=201)
+def create_reminder(payload: ReminderInput, request: Request):
+    owner = _user(request)
+    content = payload.content.strip()
+    if not content:
+        raise HTTPException(422, "empty_reminder")
+    return store.save_reminder(str(uuid4()), content, _valid_due(payload.due), owner)
+
+
+@app.put("/api/reminders/{reminder_id}")
+def update_reminder(reminder_id: str, payload: ReminderInput, request: Request):
+    owner = _user(request)
+    content = payload.content.strip()
+    if not content:
+        raise HTTPException(422, "empty_reminder")
+    if not any(item["id"] == reminder_id for item in store.list_reminders(owner)):
+        raise HTTPException(404, "reminder_not_found")
+    return store.save_reminder(reminder_id, content, _valid_due(payload.due), owner)
+
+
+@app.put("/api/reminders/{reminder_id}/done")
+def complete_reminder(reminder_id: str, request: Request, value: bool = True):
+    if not store.set_reminder_done(reminder_id, value, _user(request)):
+        raise HTTPException(404, "reminder_not_found")
+    return {"ok": True, "done": value}
+
+
+@app.delete("/api/reminders/{reminder_id}")
+def delete_reminder(reminder_id: str, request: Request):
+    if not store.delete_reminder(reminder_id, _user(request)):
+        raise HTTPException(404, "reminder_not_found")
+    return {"deleted": True}
+
+
+class TemplateInput(BaseModel):
+    title: str = Field(min_length=1, max_length=60)
+    body: str = Field(min_length=1, max_length=2000)
+
+
+@app.get("/api/templates")
+def list_templates(request: Request):
+    return {"templates": store.list_templates(_user(request))}
+
+
+@app.post("/api/templates", status_code=201)
+def create_template(payload: TemplateInput, request: Request):
+    owner = _user(request)
+    title = " ".join(payload.title.split())
+    body = payload.body.strip()
+    if not title or not body:
+        raise HTTPException(422, "empty_template")
+    return store.save_template(str(uuid4()), title, body, owner)
+
+
+@app.delete("/api/templates/{template_id}")
+def delete_template(template_id: str, request: Request):
+    if not store.delete_template(template_id, _user(request)):
+        raise HTTPException(404, "template_not_found")
+    return {"deleted": True}
+
+
+class ProjectInstructionsInput(BaseModel):
+    project: str = Field(default="", max_length=60, pattern=r"^[\w\- ]*$")
+    instructions: str = Field(default="", max_length=2000)
+
+
+@app.get("/api/project-instructions")
+def read_project_instructions(request: Request, project: str = ""):
+    if len(project) > 60:
+        raise HTTPException(422, "invalid_project")
+    return {"project": project, "instructions": store.project_instructions(_user(request), project)}
+
+
+@app.put("/api/project-instructions")
+def write_project_instructions(payload: ProjectInstructionsInput, request: Request):
+    owner = _user(request)
+    project = payload.project.strip()
+    store.set_project_instructions(owner, project, payload.instructions.strip())
+    return {"project": project, "instructions": payload.instructions.strip()}
+
+
+@app.get("/metrics", response_class=PlainTextResponse)
+def metrics():
+    """Aggregate counters for monitoring; no identities, content or URLs."""
+    lines = ["# HELP iachat_up IAchat process is serving requests.",
+             "# TYPE iachat_up gauge", "iachat_up 1"]
+    for name, value in store.metrics_counts().items():
+        metric = "iachat_" + name + "_total"
+        lines += ["# TYPE " + metric + " gauge", metric + " " + str(int(value))]
+    return PlainTextResponse("\n".join(lines) + "\n")
 
 
 class FileGenerateInput(BaseModel):
@@ -973,11 +1140,18 @@ def archive_conversation(conversation_id: str, request: Request, value: bool = T
 
 class ShareInput(BaseModel):
     days: int = Field(default=7, ge=1, le=30)
+    message_index: int | None = Field(default=None, ge=0)
 
 @app.post("/api/conversations/{conversation_id}/share", status_code=201)
 def share_conversation(conversation_id: str, payload: ShareInput, request: Request):
     owner = _user(request)
-    share = store.create_share(conversation_id, owner, payload.days)
+    history = store.get(conversation_id, owner)
+    if history is None:
+        raise HTTPException(404, "conversation_not_found")
+    if payload.message_index is not None and payload.message_index >= len(history):
+        raise HTTPException(422, "message_index_out_of_range")
+    share = store.create_share(
+        conversation_id, owner, payload.days, message_index=payload.message_index)
     if share is None:
         raise HTTPException(404, "conversation_not_found")
     store.audit(owner, "share_created")
@@ -1028,8 +1202,16 @@ def shared_conversation_page(token: str):
         raise HTTPException(404, "share_not_found")
     history = store.get(share["conversation_id"], share["owner"]) or []
     title = store.conversation_title(share["conversation_id"], share["owner"])
+    single = share.get("message_index")
+    if single is not None:
+        # A message-level link exposes only that message, even if the
+        # conversation keeps growing afterwards. The title is derived from the
+        # first user turn, so it must not be shown either.
+        history = history[single:single + 1]
+        title = "Mensaje compartido"
     from .sharing import render_share_page
-    return HTMLResponse(render_share_page(title, history, share["expires_at"]), headers={
+    return HTMLResponse(render_share_page(title, history, share["expires_at"],
+                                          message_only=single is not None), headers={
         "Cache-Control": "no-store",
         "Referrer-Policy": "no-referrer",
         "X-Robots-Tag": "noindex, nofollow",

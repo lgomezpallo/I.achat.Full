@@ -24,6 +24,8 @@ header{height:62px;min-height:62px;display:flex;align-items:center;justify-conte
 #input{flex:1;min-width:0;resize:none;min-height:39px;max-height:134px;padding:9px 5px;border:0;outline:0;background:transparent;color:var(--txt)}
 #input::placeholder{color:var(--muted)}.attach{min-width:42px;height:39px;padding:0 9px;border:1px solid var(--edge);border-radius:13px;background:#29374b;color:#e3edff;display:flex;align-items:center;justify-content:center;gap:6px;font-size:13px;font-weight:600;flex-shrink:0}
 .attach:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.mic.recording{background:#7a2b39;color:#fff;animation:iarec 1.4s ease-in-out infinite}
+@keyframes iarec{50%{opacity:.5}}
 .attach-icon{font-size:21px;line-height:1}
 @media(max-width:380px){.attach-label{display:none}.attach{width:42px;padding:0}}
 .send{width:39px;height:39px;border-radius:14px;background:var(--accent);color:#091326;font-size:23px;font-weight:700}.send:disabled{opacity:.45}
@@ -50,10 +52,11 @@ header{height:62px;min-height:62px;display:flex;align-items:center;justify-conte
 <header><button id="history" class="iconbtn" aria-label="Conversaciones">☰</button><div class="brand"><strong>IAchat</strong><small>Tu espacio de ideas</small></div><button id="settings" class="iconbtn" aria-label="Opciones" title="Opciones">⚙</button><button id="new" class="iconbtn" aria-label="Nuevo chat">+</button></header>
 <main id="messages" aria-live="polite"><div class="empty" id="empty">¿En qué te puedo ayudar?</div></main>
 <div class="bottom">
+<button type="button" id="reminderNotice" class="history-item hidden" style="margin:0 0 8px"></button>
 <div class="attachment-menu" id="attachmentMenu" hidden><button type="button" id="pickImages">🖼️ Imagen <span>JPG, PNG o WebP</span></button><button type="button" id="takePhoto">📷 Cámara <span>Sacar una foto</span></button><button type="button" id="pickDocuments">📄 Documento <span>PDF, Word, Excel, CSV, JSON, HTML, TXT o MD</span></button><button type="button" id="composeFile">✦ Crear archivo <span>TXT, MD, CSV, JSON, HTML, PDF, Word, Excel</span></button></div>
-<form id="form" class="composer"><button type="button" class="attach" aria-expanded="false" aria-controls="attachmentMenu" title="Adjuntar imagen o documento" aria-label="Abrir menú de adjuntos"><span class="attach-icon" aria-hidden="true">+</span></button><input type="file" id="attachments" accept=".txt,.md,.csv,.json,.html,.pdf,.docx,.xlsx" multiple hidden><input type="file" id="imageAttachments" accept="image/jpeg,image/png,image/webp" multiple hidden><input type="file" id="cameraAttachment" accept="image/*" capture="environment" hidden><textarea id="input" rows="1" placeholder="Escribí un mensaje…"></textarea><button class="send" aria-label="Enviar">↑</button></form>
+<form id="form" class="composer"><button type="button" class="attach" aria-expanded="false" aria-controls="attachmentMenu" title="Adjuntar imagen o documento" aria-label="Abrir menú de adjuntos"><span class="attach-icon" aria-hidden="true">+</span></button><input type="file" id="attachments" accept=".txt,.md,.csv,.json,.html,.pdf,.docx,.xlsx" multiple hidden><input type="file" id="imageAttachments" accept="image/jpeg,image/png,image/webp" multiple hidden><input type="file" id="cameraAttachment" accept="image/*" capture="environment" hidden><textarea id="input" rows="1" placeholder="Escribí un mensaje…"></textarea><button class="attach mic" type="button" id="dictate" title="Dictar mensaje" aria-label="Dictar mensaje por voz" aria-pressed="false">🎙</button><button class="send" aria-label="Enviar">↑</button></form>
 <p id="selectedFiles" class="note"></p><p id="note" class="note">Revisá la información importante antes de usarla.</p></div>
-<aside id="drawer"><div class="drawer-head"><strong>Conversaciones</strong><button id="close" class="iconbtn">×</button></div><button class="history-item" id="drawerNew">+ Nueva conversación</button><input id="historySearch" type="search" placeholder="Buscar en mis conversaciones" autocomplete="off" style="width:100%;padding:11px;margin-bottom:10px;background:var(--bg);color:var(--txt);border:1px solid var(--edge);border-radius:11px"><div id="historySearchStatus" style="font-size:12px;color:var(--muted)"></div><button type="button" class="history-item" id="toggleArchived">Ver archivadas</button><div id="historyList"></div></aside><aside id="settingsDrawer" aria-label="Opciones"><div class="drawer-head"><strong>Opciones</strong><button id="closeSettings" class="iconbtn" aria-label="Cerrar opciones">×</button></div><div id="usageLine" class="usage-line"></div><strong>Memoria</strong><label for="projectScope" style="display:block;font-size:12px;margin-top:10px;color:var(--muted)">Proyecto activo (vacío = General)</label><input id="projectScope" maxlength="60" list="projectSuggestions" placeholder="General" autocomplete="off" style="width:100%;background:var(--bg);color:var(--txt);border:1px solid var(--edge);border-radius:10px;padding:9px"><datalist id="projectSuggestions"></datalist><p style="color:var(--muted);font-size:12px">Datos que IAchat recordará entre conversaciones.</p><button class="history-item" id="suggestMemories" type="button">✦ Sugerir recuerdos de este chat</button><div id="memorySuggestions"></div><div id="memoryList"></div><button type="button" class="history-item" id="showAutoMemories">Ver recuerdos automáticos recientes</button><div id="autoMemoryLog"></div><form id="memoryForm"><textarea id="memoryInput" rows="2" maxlength="1000" placeholder="Agregar algo para recordar" style="width:100%;background:var(--bg);color:var(--txt);border:1px solid var(--edge);border-radius:10px;padding:10px" required></textarea><button class="history-item" type="submit">+ Guardar recuerdo</button></form><div id="accountAdmin" class="hidden"><hr style="border:0;border-top:1px solid var(--edge)"><strong>Administrar cuentas</strong><div id="accountList"></div><form id="accountForm"><input id="newUsername" placeholder="Nuevo usuario" minlength="3" maxlength="32" required style="width:100%;padding:10px;margin:8px 0;background:var(--bg);color:var(--txt);border:1px solid var(--edge)"><input id="newPassword" type="password" minlength="8" placeholder="Contraseña (mínimo 8 caracteres)" required style="width:100%;padding:10px;background:var(--bg);color:var(--txt);border:1px solid var(--edge)"><button class="history-item" type="submit">+ Agregar cuenta</button></form><button type="button" class="history-item" id="showAudit">Ver actividad reciente</button><div id="auditLog"></div></div><hr style="border:0;border-top:1px solid var(--edge)"><strong>Mis archivos</strong><p style="font-size:12px;color:var(--muted)">Archivos descargables creados o editados con IAchat.</p><button type="button" class="history-item" id="newWorkspaceFile">+ Crear archivo con IA</button><div id="workspaceFiles"></div><button class="history-item" id="exportData" type="button">↓ Exportar mis conversaciones y memoria</button><button class="history-item" id="deleteAccount" type="button" style="color:#ff9da7">Borrar mi cuenta y mis datos</button><button class="history-item" id="logout">Cerrar sesión</button></aside>
+<aside id="drawer"><div class="drawer-head"><strong>Conversaciones</strong><button id="close" class="iconbtn">×</button></div><button class="history-item" id="drawerNew">+ Nueva conversación</button><input id="historySearch" type="search" placeholder="Buscar en mis conversaciones" autocomplete="off" style="width:100%;padding:11px;margin-bottom:10px;background:var(--bg);color:var(--txt);border:1px solid var(--edge);border-radius:11px"><div id="historySearchStatus" style="font-size:12px;color:var(--muted)"></div><button type="button" class="history-item" id="toggleArchived">Ver archivadas</button><div id="historyList"></div></aside><aside id="settingsDrawer" aria-label="Opciones"><div class="drawer-head"><strong>Opciones</strong><button id="closeSettings" class="iconbtn" aria-label="Cerrar opciones">×</button></div><div id="usageLine" class="usage-line"></div><strong>Memoria</strong><label for="projectScope" style="display:block;font-size:12px;margin-top:10px;color:var(--muted)">Proyecto activo (vacío = General)</label><input id="projectScope" maxlength="60" list="projectSuggestions" placeholder="General" autocomplete="off" style="width:100%;background:var(--bg);color:var(--txt);border:1px solid var(--edge);border-radius:10px;padding:9px"><datalist id="projectSuggestions"></datalist><p style="color:var(--muted);font-size:12px">Datos que IAchat recordará entre conversaciones.</p><button class="history-item" id="suggestMemories" type="button">✦ Sugerir recuerdos de este chat</button><div id="memorySuggestions"></div><div id="memoryList"></div><button type="button" class="history-item" id="showAutoMemories">Ver recuerdos automáticos recientes</button><div id="autoMemoryLog"></div><form id="memoryForm"><textarea id="memoryInput" rows="2" maxlength="1000" placeholder="Agregar algo para recordar" style="width:100%;background:var(--bg);color:var(--txt);border:1px solid var(--edge);border-radius:10px;padding:10px" required></textarea><button class="history-item" type="submit">+ Guardar recuerdo</button></form><hr style="border:0;border-top:1px solid var(--edge)"><strong>Notas rápidas</strong><p style="font-size:12px;color:var(--muted);margin:6px 0">Apuntes que no van al chat; insertalos cuando quieras.</p><form id="noteForm"><textarea id="noteInput" rows="2" maxlength="2000" placeholder="Nueva nota rápida" style="width:100%;background:var(--bg);color:var(--txt);border:1px solid var(--edge);border-radius:10px;padding:10px" required></textarea><button class="history-item" type="submit">+ Guardar nota</button></form><div id="noteList"></div><hr style="border:0;border-top:1px solid var(--edge)"><strong>Recordatorios</strong><form id="reminderForm"><input id="reminderInput" maxlength="200" placeholder="Ej. revisar el deploy" required style="width:100%;padding:10px;margin:8px 0;background:var(--bg);color:var(--txt);border:1px solid var(--edge);border-radius:10px"><label for="reminderDue" style="display:block;font-size:12px;color:var(--muted)">Vence (opcional)</label><input id="reminderDue" type="date" style="width:100%;padding:10px;margin:6px 0;background:var(--bg);color:var(--txt);border:1px solid var(--edge);border-radius:10px"><button class="history-item" type="submit">+ Agregar recordatorio</button></form><div id="reminderList"></div><hr style="border:0;border-top:1px solid var(--edge)"><strong>Plantillas</strong><p style="font-size:12px;color:var(--muted);margin:6px 0">Tocá una plantilla para cargar su texto en el mensaje.</p><form id="templateForm"><input id="templateTitle" maxlength="60" placeholder="Título" required style="width:100%;padding:10px;margin:8px 0;background:var(--bg);color:var(--txt);border:1px solid var(--edge);border-radius:10px"><textarea id="templateBody" rows="3" maxlength="2000" placeholder="Texto de la plantilla" required style="width:100%;background:var(--bg);color:var(--txt);border:1px solid var(--edge);border-radius:10px;padding:10px"></textarea><button class="history-item" type="submit">+ Guardar plantilla</button></form><div id="templateList"></div><hr style="border:0;border-top:1px solid var(--edge)"><strong>Instrucciones del proyecto</strong><p style="font-size:12px;color:var(--muted);margin:6px 0">Cómo querés que IAchat responda en el proyecto activo.</p><textarea id="projectInstructions" rows="3" maxlength="2000" placeholder="Ej. respondé en español rioplatense, con pasos numerados" style="width:100%;background:var(--bg);color:var(--txt);border:1px solid var(--edge);border-radius:10px;padding:10px"></textarea><button class="history-item" id="saveProjectInstructions" type="button">Guardar instrucciones</button><div id="accountAdmin" class="hidden"><hr style="border:0;border-top:1px solid var(--edge)"><strong>Administrar cuentas</strong><div id="accountList"></div><form id="accountForm"><input id="newUsername" placeholder="Nuevo usuario" minlength="3" maxlength="32" required style="width:100%;padding:10px;margin:8px 0;background:var(--bg);color:var(--txt);border:1px solid var(--edge)"><input id="newPassword" type="password" minlength="8" placeholder="Contraseña (mínimo 8 caracteres)" required style="width:100%;padding:10px;background:var(--bg);color:var(--txt);border:1px solid var(--edge)"><button class="history-item" type="submit">+ Agregar cuenta</button></form><button type="button" class="history-item" id="showAudit">Ver actividad reciente</button><div id="auditLog"></div></div><hr style="border:0;border-top:1px solid var(--edge)"><strong>Mis archivos</strong><p style="font-size:12px;color:var(--muted)">Archivos descargables creados o editados con IAchat.</p><button type="button" class="history-item" id="newWorkspaceFile">+ Crear archivo con IA</button><div id="workspaceFiles"></div><button class="history-item" id="exportData" type="button">↓ Exportar mis conversaciones y memoria</button><button class="history-item" id="deleteAccount" type="button" style="color:#ff9da7">Borrar mi cuenta y mis datos</button><button class="history-item" id="logout">Cerrar sesión</button></aside>
 <div id="login" class="hidden"><form class="loginbox" id="loginForm"><h2>IAchat</h2><p>Tu espacio privado de conversación.</p><a id="googleLogin" href="/auth/google/start" class="hidden" style="display:block;text-align:center;padding:13px;border-radius:12px;background:#fff;color:#222;font-weight:650;text-decoration:none">Continuar con Google</a><p id="legacyLoginLabel" style="font-size:12px">Acceso con contraseña</p><input id="username" autocomplete="username" value="admin" placeholder="Usuario" required><input id="password" type="password" autocomplete="current-password" placeholder="Contraseña" required><button>Entrar</button><span id="loginError"></span></form></div>
 </div>
 <script>
@@ -63,7 +66,7 @@ function chooseFileMode(id){fileMode=true;editFileId=id||null;input.placeholder=
 function clearFileMode(){fileMode=false;editFileId=null;input.placeholder="Escribí un mensaje…";document.getElementById("note").textContent="Revisá la información importante antes de usarla."}
 function activeProject(){return (document.getElementById('projectScope').value||'').trim().slice(0,60)}
 document.getElementById('projectScope').value=localStorage.getItem('iachat.activeProject')||'';
-document.getElementById('projectScope').addEventListener('change',function(){localStorage.setItem('iachat.activeProject',activeProject());reset();document.getElementById('historySearch').value='';document.getElementById('historySearchStatus').textContent='';syncHistory().catch(function(){});});
+document.getElementById('projectScope').addEventListener('change',function(){localStorage.setItem('iachat.activeProject',activeProject());reset();document.getElementById('historySearch').value='';document.getElementById('historySearchStatus').textContent='';syncHistory().catch(function(){});syncProjectInstructions().catch(function(){});});
 
 var messages=document.getElementById('messages'),input=document.getElementById('input'),drawer=document.getElementById('drawer'),settingsDrawer=document.getElementById('settingsDrawer');
 var ids=[];try{ids=JSON.parse(localStorage.getItem('iachat.history.'+(activeUser||'admin'))||'[]');if(!Array.isArray(ids))ids=[]}catch(e){ids=[]}
@@ -201,10 +204,10 @@ document.getElementById('showAutoMemories').onclick=async function(){
 document.getElementById('memoryForm').onsubmit=async function(e){e.preventDefault();var field=document.getElementById('memoryInput');var val=field.value.trim();if(!val)return;var r=await fetch('/api/memories',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({content:val,project:activeProject()})});if(r.ok){field.value='';await syncMemories()}else alert('No se pudo guardar el recuerdo')};
 document.getElementById('suggestMemories').onclick=async function(){var box=document.getElementById('memorySuggestions');box.replaceChildren();if(!conversationId){box.textContent='Primero abrí una conversación.';return}box.textContent='Analizando conversación mediante Router…';try{var r=await fetch('/api/memories/suggest',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({conversation_id:conversationId,project:activeProject()})});if(r.status===429){syncUsage();throw Error('Alcanzaste el límite diario de mensajes. Se renueva a las 00:00 UTC.')}if(!r.ok)throw Error('No se pudieron generar sugerencias');var data=await r.json();syncUsage().catch(function(){});box.replaceChildren();if(!data.suggestions.length){box.textContent='No encontré nuevos recuerdos para proponer.';return}data.suggestions.forEach(function(item){var wrap=document.createElement('div');wrap.style.cssText='padding:9px;border:1px solid var(--edge);border-radius:10px;margin-bottom:8px';var ta=document.createElement('textarea');ta.value=item;ta.maxLength=250;ta.rows=3;ta.style.cssText='width:100%;background:var(--bg);color:var(--txt);border:1px solid var(--edge);border-radius:8px;padding:6px';var save=document.createElement('button');save.textContent='Guardar recuerdo';save.className='history-item';save.onclick=async function(){var content=ta.value.trim();if(!content)return;var result=await fetch('/api/memories',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({content:content,project:activeProject()})});if(result.ok){wrap.remove();syncMemories()}else alert('No se pudo guardar')};var dismiss=document.createElement('button');dismiss.textContent='Descartar';dismiss.style.cssText='background:transparent;color:var(--muted)';dismiss.onclick=function(){wrap.remove()};wrap.append(ta,save,dismiss);box.append(wrap)})}catch(e){box.textContent=e.message||'Error de sugerencias'}};
 function showLogin(){document.getElementById('login').classList.remove('hidden');fetch('/auth/status').then(r=>r.json()).then(d=>{document.getElementById('googleLogin').classList.toggle('hidden',!d.google_enabled);document.getElementById('legacyLoginLabel').textContent=d.google_enabled?'Acceso anterior (contraseña)':'Acceso con contraseña'}).catch(()=>{})}
-async function init(){try{var r=await fetch('/auth/status');var d=await r.json();if(!d.authenticated){showLogin();return}activeUser=d.username;activeOidc=!!d.oidc;ids=[];document.getElementById('accountAdmin').classList.toggle('hidden',!d.admin);if(d.admin)await loadAccounts();if(await syncHistory()&&ids.length)await openConversation(ids[0].id);await syncMemories();syncUsage()}catch(e){showLogin()}}
+async function init(){try{var r=await fetch('/auth/status');var d=await r.json();if(!d.authenticated){showLogin();return}activeUser=d.username;activeOidc=!!d.oidc;ids=[];document.getElementById('accountAdmin').classList.toggle('hidden',!d.admin);if(d.admin)await loadAccounts();if(await syncHistory()&&ids.length)await openConversation(ids[0].id);await syncMemories();syncNotes().catch(function(){});syncReminders().catch(function(){});syncTemplates().catch(function(){});syncProjectInstructions().catch(function(){});syncUsage()}catch(e){showLogin()}}
 document.getElementById('loginForm').onsubmit=async function(e){e.preventDefault();var r=await fetch('/auth/login',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({username:document.getElementById('username').value,password:document.getElementById('password').value})});if(r.ok){document.getElementById('password').value='';document.getElementById('login').classList.add('hidden');init()}else document.getElementById('loginError').textContent='Contraseña incorrecta'};
 document.getElementById('history').onclick=async function(){settingsDrawer.classList.remove('open');await syncHistory();drawer.classList.toggle('open')};
-document.getElementById('settings').onclick=async function(){drawer.classList.remove('open');await syncMemories();await syncWorkspaceFiles();syncUsage();settingsDrawer.classList.toggle('open')};
+document.getElementById('settings').onclick=async function(){drawer.classList.remove('open');await syncMemories();await syncWorkspaceFiles();await syncNotes();await syncReminders();await syncTemplates();await syncProjectInstructions();syncUsage();settingsDrawer.classList.toggle('open')};
 document.getElementById('closeSettings').onclick=function(){settingsDrawer.classList.remove('open')};
 document.getElementById('close').onclick=function(){drawer.classList.remove('open')};
 document.getElementById('new').onclick=reset;document.getElementById('drawerNew').onclick=reset;
@@ -471,7 +474,13 @@ function refreshMessageActions(){
  var nodes=Array.from(messages.querySelectorAll('.msg'));
  nodes.forEach(function(node){
   if(!node.classList.contains('assistant')||!node.dataset.raw)return;
+  var index=nodes.indexOf(node);
   addAction(node,'Copiar',function(){copyText(node.dataset.raw);var self=this;self.textContent='Copiado';setTimeout(function(){self.textContent='Copiar'},1400)})
+  addAction(node,'Escuchar',function(){
+   if(speakingNode===node){stopSpeaking();return}
+   speak(node)
+  })
+  addAction(node,'Compartir',function(){shareMessage(index)})
  });
  var last=nodes[nodes.length-1];
  if(last&&last.classList.contains('assistant')){
@@ -551,6 +560,131 @@ document.getElementById('deleteAccount').onclick=async function(){
  var d={};try{d=await r.json()}catch(e){}
  alert(d.detail||'No se pudo borrar la cuenta')
 };
+/* --- Notas rápidas, recordatorios, plantillas, dictado y lectura en voz alta --- */
+function localISODate(d){var pad=function(n){return (n<10?'0':'')+n};return d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate())}
+function drawerHint(text){var p=document.createElement('p');p.style.cssText='font-size:12px;color:var(--muted);margin:6px 0';p.textContent=text;return p}
+async function syncNotes(){
+ var box=document.getElementById('noteList');if(!box)return;box.replaceChildren();
+ var r=await fetch('/api/notes',{cache:'no-store'});if(!r.ok)return;
+ var notes=(await r.json()).notes||[];
+ if(!notes.length){box.append(drawerHint('Todavía no hay notas rápidas.'));return}
+ notes.forEach(function(note){
+  var item=document.createElement('div');item.style.cssText='padding:8px 0;border-bottom:1px solid var(--edge);font-size:13px';
+  var text=document.createElement('div');text.style.cssText='white-space:pre-wrap;overflow-wrap:anywhere';text.textContent=note.content;
+  var controls=document.createElement('div');controls.style.cssText='display:flex;gap:9px;margin-top:4px';
+  var use=document.createElement('button');use.type='button';use.textContent='Usar en el mensaje';use.style.cssText='background:transparent;color:var(--accent)';
+  use.onclick=function(){input.value=note.content;input.focus();settingsDrawer.classList.remove('open')};
+  var edit=document.createElement('button');edit.type='button';edit.textContent='Editar';edit.style.cssText='background:transparent;color:var(--accent)';
+  edit.onclick=async function(){var value=prompt('Editar nota',note.content);if(value===null||!value.trim())return;var q=await fetch('/api/notes/'+encodeURIComponent(note.id),{method:'PUT',headers:{'content-type':'application/json'},body:JSON.stringify({content:value.trim()})});if(q.ok)syncNotes();else alert('No se pudo guardar la nota')};
+  var del=document.createElement('button');del.type='button';del.textContent='Borrar';del.style.cssText='background:transparent;color:#ff9da7';
+  del.onclick=async function(){if(!confirm('¿Borrar esta nota?'))return;var q=await fetch('/api/notes/'+encodeURIComponent(note.id),{method:'DELETE'});if(q.ok)syncNotes();else alert('No se pudo borrar la nota')};
+  controls.append(use,edit,del);item.append(text,controls);box.append(item)
+ })
+}
+document.getElementById('noteForm').onsubmit=async function(e){
+ e.preventDefault();var field=document.getElementById('noteInput'),value=field.value.trim();if(!value)return;
+ var r=await fetch('/api/notes',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({content:value})});
+ if(r.ok){field.value='';await syncNotes()}else alert('No se pudo guardar la nota')
+};
+async function syncReminders(){
+ var box=document.getElementById('reminderList');if(!box)return;box.replaceChildren();
+ var r=await fetch('/api/reminders',{cache:'no-store'});if(!r.ok)return;
+ var reminders=(await r.json()).reminders||[],today=localISODate(new Date()),pending=0;
+ if(!reminders.length)box.append(drawerHint('Todavía no hay recordatorios.'));
+ reminders.forEach(function(reminder){
+  var late=!reminder.done&&!!reminder.due&&reminder.due<=today;if(late)pending+=1;
+  var item=document.createElement('div');item.style.cssText='padding:8px 0;border-bottom:1px solid var(--edge);font-size:13px';
+  var text=document.createElement('div');text.style.cssText='white-space:pre-wrap;overflow-wrap:anywhere';
+  text.textContent=(reminder.done?'✓ ':'')+reminder.content+(reminder.due?' · vence '+reminder.due:'');
+  if(reminder.done)text.style.color='var(--muted)';else if(late)text.style.color='#ffb3ba';
+  var controls=document.createElement('div');controls.style.cssText='display:flex;gap:9px;margin-top:4px';
+  var toggle=document.createElement('button');toggle.type='button';toggle.textContent=reminder.done?'Reabrir':'Listo';toggle.style.cssText='background:transparent;color:var(--accent)';
+  toggle.onclick=async function(){var q=await fetch('/api/reminders/'+encodeURIComponent(reminder.id)+'/done?value='+(reminder.done?'false':'true'),{method:'PUT'});if(q.ok)syncReminders();else alert('No se pudo actualizar el recordatorio')};
+  var del=document.createElement('button');del.type='button';del.textContent='Borrar';del.style.cssText='background:transparent;color:#ff9da7';
+  del.onclick=async function(){if(!confirm('¿Borrar este recordatorio?'))return;var q=await fetch('/api/reminders/'+encodeURIComponent(reminder.id),{method:'DELETE'});if(q.ok)syncReminders();else alert('No se pudo borrar el recordatorio')};
+  controls.append(toggle,del);item.append(text,controls);box.append(item)
+ });
+ var notice=document.getElementById('reminderNotice');
+ if(notice){notice.classList.toggle('hidden',pending===0);notice.textContent='⏰ '+pending+' recordatorio'+(pending===1?' pendiente':'s pendientes')+' · ver'}
+}
+document.getElementById('reminderForm').onsubmit=async function(e){
+ e.preventDefault();var content=document.getElementById('reminderInput').value.trim(),due=document.getElementById('reminderDue').value;if(!content)return;
+ var r=await fetch('/api/reminders',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({content:content,due:due})});
+ if(r.ok){document.getElementById('reminderInput').value='';document.getElementById('reminderDue').value='';await syncReminders()}else alert('No se pudo guardar el recordatorio')
+};
+document.getElementById('reminderNotice').onclick=async function(){drawer.classList.remove('open');settingsDrawer.classList.add('open');await syncReminders()};
+async function syncTemplates(){
+ var box=document.getElementById('templateList');if(!box)return;box.replaceChildren();
+ var r=await fetch('/api/templates',{cache:'no-store'});if(!r.ok)return;
+ var templates=(await r.json()).templates||[];
+ if(!templates.length){box.append(drawerHint('Todavía no hay plantillas guardadas.'));return}
+ templates.forEach(function(template){
+  var item=document.createElement('div');item.style.cssText='display:flex;gap:7px;align-items:center;padding:6px 0;border-bottom:1px solid var(--edge)';
+  var use=document.createElement('button');use.type='button';use.className='history-item';use.style.cssText='flex:1;margin:0;text-align:left';use.textContent=template.title;use.title=template.body;
+  use.onclick=function(){input.value=template.body;input.focus();settingsDrawer.classList.remove('open')};
+  var del=document.createElement('button');del.type='button';del.textContent='×';del.setAttribute('aria-label','Borrar plantilla '+template.title);del.style.cssText='background:transparent;padding:8px';
+  del.onclick=async function(){if(!confirm('¿Borrar la plantilla '+template.title+'?'))return;var q=await fetch('/api/templates/'+encodeURIComponent(template.id),{method:'DELETE'});if(q.ok)syncTemplates();else alert('No se pudo borrar la plantilla')};
+  item.append(use,del);box.append(item)
+ })
+}
+document.getElementById('templateForm').onsubmit=async function(e){
+ e.preventDefault();var title=document.getElementById('templateTitle').value.trim(),body=document.getElementById('templateBody').value.trim();if(!title||!body)return;
+ var r=await fetch('/api/templates',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({title:title,body:body})});
+ if(r.ok){document.getElementById('templateTitle').value='';document.getElementById('templateBody').value='';await syncTemplates()}else alert('No se pudo guardar la plantilla')
+};
+async function syncProjectInstructions(){
+ var field=document.getElementById('projectInstructions');if(!field)return;
+ var r=await fetch('/api/project-instructions?project='+encodeURIComponent(activeProject()),{cache:'no-store'});if(!r.ok)return;
+ field.value=(await r.json()).instructions||''
+}
+document.getElementById('saveProjectInstructions').onclick=async function(){
+ var field=document.getElementById('projectInstructions'),self=this;
+ var r=await fetch('/api/project-instructions',{method:'PUT',headers:{'content-type':'application/json'},body:JSON.stringify({project:activeProject(),instructions:field.value.trim()})});
+ if(r.ok){self.textContent='Instrucciones guardadas';setTimeout(function(){self.textContent='Guardar instrucciones'},1600)}else alert('No se pudieron guardar las instrucciones')
+};
+var speakingNode=null;
+function plainForSpeech(text){return String(text||'').replace(/```[\s\S]*?```/g,' bloque de código omitido ').replace(/\[([^\]]+)\]\([^)]*\)/g,'$1').replace(/[#*_`>|]/g,' ').replace(/\s+/g,' ').trim().slice(0,4000)}
+function stopSpeaking(){if('speechSynthesis' in window)window.speechSynthesis.cancel();speakingNode=null;refreshMessageActions()}
+function speak(node){
+ if(!('speechSynthesis' in window)){alert('Tu navegador no permite lectura en voz alta.');return}
+ if(speakingNode===node){stopSpeaking();return}
+ window.speechSynthesis.cancel();
+ var utterance=new SpeechSynthesisUtterance(plainForSpeech(node.dataset.raw));utterance.lang='es-ES';
+ var voices=window.speechSynthesis.getVoices().filter(function(v){return /^es/i.test(v.lang)});
+ if(voices.length)utterance.voice=voices[0];
+ speakingNode=node;
+ utterance.onend=utterance.onerror=function(){if(speakingNode===node){speakingNode=null;try{refreshMessageActions()}catch(e){}}};
+ window.speechSynthesis.speak(utterance)
+}
+async function shareMessage(index){
+ if(!conversationId)return;
+ try{
+  var r=await fetch('/api/conversations/'+encodeURIComponent(conversationId)+'/share',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({days:7,message_index:index})});
+  if(!r.ok){alert('No se pudo crear el enlace del mensaje');return}
+  var data=await r.json(),url=location.origin+'/share/'+data.token;
+  await copyText(url);prompt('Enlace de sólo lectura de este mensaje (copiado al portapapeles):',url)
+ }catch(e){alert('No se pudo compartir este mensaje')}
+}
+(function(){
+ var Speech=window.SpeechRecognition||window.webkitSpeechRecognition,button=document.getElementById('dictate');
+ if(!Speech||!button){if(button)button.hidden=true;return}
+ var recognition=null,dictating=false;
+ button.onclick=function(){
+  if(dictating&&recognition){recognition.stop();return}
+  recognition=new Speech();recognition.lang='es-ES';recognition.interimResults=false;recognition.continuous=false;recognition.maxAlternatives=1;
+  var base=input.value.trim()?input.value.replace(/\s+$/,'')+' ':'';
+  recognition.onresult=function(event){
+   var text='';for(var i=event.resultIndex;i<event.results.length;i++){text+=event.results[i][0].transcript}
+   text=text.trim();if(!text)return;
+   input.value=base+text;base=input.value.replace(/\s+$/,'')+' ';input.focus()
+  };
+  recognition.onerror=function(event){
+   if(event.error==='not-allowed'||event.error==='service-not-allowed')alert('Habilitá el micrófono del navegador para dictar.');
+  };
+  recognition.onend=function(){dictating=false;button.classList.remove('recording');button.setAttribute('aria-pressed','false')};
+  try{dictating=true;button.classList.add('recording');button.setAttribute('aria-pressed','true');recognition.start()}catch(e){dictating=false;button.classList.remove('recording')}
+ }
+})();
 init();if('serviceWorker' in navigator)navigator.serviceWorker.register('/sw.js');
 </script></body></html>"""
 
@@ -564,7 +698,7 @@ MANIFEST = {
         {"src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable"}
     ]
 }
-SERVICE_WORKER = """const CACHE='iachat-shell-v15';
+SERVICE_WORKER = """const CACHE='iachat-shell-v16';
 const ASSETS=['/','/manifest.webmanifest','/icons/icon-192.png','/icons/icon-512.png'];
 self.addEventListener('install',event=>{
  event.waitUntil(caches.open(CACHE).then(cache=>cache.addAll(ASSETS)).then(()=>self.skipWaiting()));

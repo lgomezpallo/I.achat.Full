@@ -45,8 +45,10 @@ def _sources_html(sources: object) -> str:
     return '<div class="sources">Fuentes recuperadas:<ul>' + "".join(items) + "</ul></div>"
 
 
-def render_share_page(title: str, history: list[dict], expires_at: int) -> str:
+def render_share_page(title: str, history: list[dict], expires_at: int,
+                     message_only: bool = False) -> str:
     expires = datetime.fromtimestamp(expires_at, timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+    kind = "Mensaje compartido" if message_only else "Conversación compartida"
     blocks: list[str] = []
     for message in history:
         role = "user" if message.get("role") == "user" else "assistant"
@@ -64,7 +66,7 @@ def render_share_page(title: str, history: list[dict], expires_at: int) -> str:
         '<meta name="robots" content="noindex, nofollow">'
         "<title>" + escape(title) + " · IAchat</title><style>" + _STYLE + "</style></head><body><main>"
         "<h1>" + escape(title) + "</h1>"
-        '<p class="meta">Conversación compartida en modo lectura · el enlace vence el '
+        '<p class="meta">' + kind + " en modo lectura · el enlace vence el "
         + escape(expires) + "</p>"
         + "".join(blocks)
         + "<footer>Enlace de sólo lectura generado desde IAchat. Su autor puede revocarlo "
