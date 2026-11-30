@@ -7,6 +7,38 @@ import httpx
 logger = logging.getLogger("iachat.free_providers")
 
 
+CONTINUATION_PROMPT = (
+    "Continuá tu respuesta exactamente donde quedó. No repitas lo ya escrito, no agregues "
+    "preámbulo, títulos ni saludos: seguí el mismo formato y terminá la idea."
+)
+
+
+def _looks_truncated(text: str) -> bool:
+    """True when the answer stops mid-phrase, as a token limit would leave it.
+
+    A sentence that merely ends in a number ("total: 9") stays untouched: the
+    signal is a closing marker still open (odd ``**`` or code fence), which is
+    what a cut inside formatted text leaves behind.
+    """
+    body = text.rstrip()
+    if not body or not (body[-1].isalnum() or body[-1] in ",;"):
+        return False
+    return body.count("**") % 2 == 1 or body.count("```") % 2 == 1
+
+
+def _join_continuation(head: str, tail: str) -> str:
+    """Append the missing tail, dropping a repeated fragment of the cut text."""
+    piece = tail.strip()
+    if not piece:
+        return head
+    for size in range(min(len(head), len(piece), 200), 0, -1):
+        if head.endswith(piece[:size]):
+            return head + piece[size:]
+    if head.endswith((" ", "\n")):
+        return head + piece
+    return head + " " + piece
+
+
 class RouterFirstBackend:
     """Strict Router transport. Never claim Router success from a direct-provider fallback."""
     def __init__(self, url: str | None = None, token: str | None = None, timeout_s: float = 65.0):
@@ -37,6 +69,11 @@ class RouterFirstBackend:
             for item in messages[:-1]
             if item.get("role") in ("user", "assistant") and item.get("content")
         ]
+        answer = self._route(url, token, messages[-1]["content"], context, conversation, images)
+        return self._complete(answer, url, token, context, conversation)
+
+    def _route(self, url: str, token: str, task: str, context: str,
+               conversation: list[dict[str, str]], images: list[str] | None) -> str:
         # Render Free can cold-start after idle. Retry gateway errors only;
         # no fallback to a provider and never retry authentication failures.
         for attempt in range(2):
@@ -45,7 +82,7 @@ class RouterFirstBackend:
                     url + "/route",
                     headers={"Authorization": "Bearer " + token},
                     json={
-                        "task": messages[-1]["content"],
+                        "task": task,
                         "context": context,
                         "conversation": conversation,
                         "required_capabilities": ["chat", "vision"] if images else ["chat"],
@@ -83,6 +120,26 @@ class RouterFirstBackend:
         answer = result.get("text")
         if not result.get("ok") or not isinstance(answer, str) or not answer.strip():
             raise RuntimeError("router_failed")
+        return answer.strip()
+
+    def _complete(self, answer: str, url: str, token: str, context: str,
+                  conversation: list[dict[str, str]]) -> str:
+        # The Router's provider budget can end an answer mid-phrase. Ask for the
+        # missing tail instead of presenting a cut message as if it were done.
+        for _ in range(2):
+            if not _looks_truncated(answer):
+                break
+            try:
+                tail = self._route(
+                    url, token, CONTINUATION_PROMPT, context,
+                    [*conversation,
+                     {"role": "assistant", "content": answer},
+                     {"role": "user", "content": CONTINUATION_PROMPT}],
+                    None,
+                )
+            except RuntimeError:
+                break
+            answer = _join_continuation(answer, tail)
         return answer.strip()
 
 
