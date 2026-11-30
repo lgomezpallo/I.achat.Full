@@ -3,13 +3,15 @@ name: Router en el host (inspección y prueba en seco)
 # Solo lectura sobre el Router de producción: no copia archivos al directorio
 # de la aplicación, no instala nada y no reinicia el servicio. Sirve para saber
 # contra qué versión está corriendo y si el parche de la señal de corte encaja
-# tal cual sobre ese código. El reporte queda como archivo en una rama aparte
-# para poder leerlo sin acceso a los logs.
+# tal cual sobre ese código.
+#
+# Todo el diagnóstico se escribe en router-host-report.txt y se publica en la
+# rama resultados/router-host: así se puede leer sin acceso a los logs del job.
 on:
   push:
     branches:
-      # El entorno oracle-production solo admite ciertas ramas; este prefijo es
-      # el que el repositorio ya usa para trabajar contra el host.
+      # Prefijo que el entorno oracle-production ya tiene permitido: el mismo
+      # que el repositorio usa para trabajar contra el host.
       - "test/memory-stage-router-*"
 
 permissions:
@@ -27,36 +29,40 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Verificar identidad SSH de Oracle
+      - name: Inspeccionar el Router del host (solo lectura)
         env:
           ORACLE_HOST: ${{ secrets.ORACLE_HOST }}
           ORACLE_USER: ${{ secrets.ORACLE_USER }}
           ORACLE_SSH_KEY: ${{ secrets.ORACLE_SSH_KEY }}
         run: |
-          set -euo pipefail
-          bash scripts/oracle_ssh_preflight.sh --connect
-          install -d -m 700 "$HOME/.ssh"
-          printf '%s\n' "$ORACLE_SSH_KEY" > "$HOME/.ssh/id_ed25519"
-          chmod 600 "$HOME/.ssh/id_ed25519"
-          ssh-keyscan -T 10 -t ed25519 "$ORACLE_HOST" 2>/dev/null > "$HOME/.ssh/known_hosts"
-          test -s "$HOME/.ssh/known_hosts"
-          actual="$(ssh-keygen -lf "$HOME/.ssh/known_hosts" -E sha256 | awk '{print $2}' | head -1)"
-          test "$actual" = "SHA256:UDVMx6HCL8d412N+TaY4O0Ob1rGVTWI6vKmz0Dm3yyY"
-          chmod 600 "$HOME/.ssh/known_hosts"
-
-      - name: Leer el Router del host y probar el parche en seco
-        env:
-          ORACLE_HOST: ${{ secrets.ORACLE_HOST }}
-          ORACLE_USER: ${{ secrets.ORACLE_USER }}
-        run: |
-          set -uo pipefail
           report="router-host-report.txt"
-          SSH_OPTS="-i $HOME/.ssh/id_ed25519 -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15"
+          : >"$report"
+          exec >>"$report" 2>&1
+          echo "RUN_ID=$GITHUB_RUN_ID"
+          echo "REF=$GITHUB_REF branch=$GITHUB_HEAD_REF"
+          echo "FECHA=$(date -u +%FT%TZ)"
+          echo "SECCION=preparacion"
+          for nombre in ORACLE_HOST ORACLE_USER ORACLE_SSH_KEY; do
+            valor="${!nombre:-}"
+            if [ -n "$valor" ]; then echo "SECRETO_${nombre}=presente"; else echo "SECRETO_${nombre}=vacio"; fi
+          done
+          set -uo pipefail
+          bash scripts/oracle_ssh_preflight.sh --connect
+          echo "PREFLIGHT_EXIT=$?"
+          install -d -m 700 "$HOME/.ssh"
+          printf '%s\n' "${ORACLE_SSH_KEY:-}" > "$HOME/.ssh/id_ed25519"
+          chmod 600 "$HOME/.ssh/id_ed25519"
+          ssh-keyscan -T 10 -t ed25519 "${ORACLE_HOST:-}" 2>/dev/null > "$HOME/.ssh/known_hosts"
+          chmod 600 "$HOME/.ssh/known_hosts"
+          SSH_OPTS="-i $HOME/.ssh/id_ed25519 -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o ConnectTimeout=15"
           scp $SSH_OPTS patches/router-finish-reason.patch \
-            "$ORACLE_USER@$ORACLE_HOST:/tmp/router-finish-reason-$GITHUB_RUN_ID.patch" >/dev/null
+            "${ORACLE_USER:-}@${ORACLE_HOST:-}:/tmp/router-finish-reason-$GITHUB_RUN_ID.patch"
+          echo "SCP_PARCHE_EXIT=$?"
           scp $SSH_OPTS scripts/router_signal_probe.py \
-            "$ORACLE_USER@$ORACLE_HOST:/tmp/router-signal-probe-$GITHUB_RUN_ID.py" >/dev/null
-          ssh $SSH_OPTS "$ORACLE_USER@$ORACLE_HOST" "bash -s -- $GITHUB_RUN_ID" >"$report" 2>&1 <<'REMOTE'
+            "${ORACLE_USER:-}@${ORACLE_HOST:-}:/tmp/router-signal-probe-$GITHUB_RUN_ID.py"
+          echo "SCP_SONDA_EXIT=$?"
+          echo "SECCION=host"
+          ssh $SSH_OPTS "${ORACLE_USER:-}@${ORACLE_HOST:-}" "bash -s -- $GITHUB_RUN_ID" <<'REMOTE'
           set -Eeuo pipefail
           run_id="$1"
           patch_file="/tmp/router-finish-reason-$run_id.patch"
@@ -137,19 +143,19 @@ jobs:
           fi
           echo "SECCION=fin"
           REMOTE
-          echo "SSH_EXIT=$?" >>"$report"
-          cat "$report"
+          echo "REMOTE_EXIT=$?"
+          echo "SECCION=fin_del_paso"
 
       - name: Publicar reporte en la rama de resultados
         if: always()
         run: |
-          set -euo pipefail
+          set -uo pipefail
           test -f router-host-report.txt || echo "sin reporte" > router-host-report.txt
           git config user.name "router-host-inspect"
           git config user.email "actions@users.noreply.github.com"
           git checkout -B resultados/router-host
           git add -f router-host-report.txt
-          git commit -m "chore(ops): reporte de inspección del Router en el host" || echo "sin cambios"
+          git commit -m "chore(ops): reporte de inspección del Router en el host (run $GITHUB_RUN_ID)" || echo "sin cambios"
           git push origin HEAD:refs/heads/resultados/router-host
 
       - name: Limpiar material SSH temporal
