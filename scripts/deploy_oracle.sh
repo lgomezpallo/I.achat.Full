@@ -127,8 +127,21 @@ test -f "$stage/pyproject.toml"
 test -f "$stage/iachat/app.py"
 # Require the existing rollback script to be present in the release.
 test -f "$stage/scripts/rollback_release.py"
-rsync -a --exclude='.git/' --exclude='.venv/' --exclude='*.db' --exclude='*.db-*' --exclude='*.sqlite' --exclude='*.sqlite-*' --exclude='*.sqlite3' --exclude='*.sqlite3-*' --exclude='.env' --exclude='.env.*' \
-  "$app/" "$backup/"
+# A partial backup copy (rsync exit 23) must name its cause: the operator does
+# not always have the job log. Emit allowlisted metadata only (paths and free
+# space), never file contents. Nothing has been replaced at this point.
+backup_log="$recovery_dir/backup-rsync.log"
+if ! rsync -a --exclude='.git/' --exclude='.venv/' --exclude='*.db' --exclude='*.db-*' --exclude='*.sqlite' --exclude='*.sqlite-*' --exclude='*.sqlite3' --exclude='*.sqlite3-*' --exclude='.env' --exclude='.env.*' "$app/" "$backup/" 2>"$backup_log"; then
+  echo "::error::Rollback backup copy failed (rsync); the release was not installed."
+  while IFS= read -r rsync_line; do
+    echo "::error::rsync reported: ${rsync_line:0:300}"
+  done < <(grep -v '^[[:space:]]*$' "$backup_log" | head -5 || true)
+  while IFS= read -r blocked_path; do
+    echo "::error::Unreadable entry blocks the backup: $blocked_path"
+  done < <(find "$app" \( -path "$app/.git" -o -path "$app/.venv" \) -prune -o -type f ! -readable -print 2>/dev/null | head -5 || true)
+  echo "::error::Free space in \$HOME: $(df -Pk "$HOME" 2>/dev/null | awk 'NR==2{print $4 " KB available of " $2 " KB"}')"
+  exit 1
+fi
 # Online SQLite snapshot before additive schema changes. Private and checked.
 sudo -n env IACHAT_DB_BACKUP_TARGET="$recovery_dir/database-before.sqlite3" \
   /usr/bin/python3 "$stage/scripts/backup_iachat_db.py"
@@ -161,8 +174,16 @@ assert "https://ia-chat.duckdns.org/auth/google/callback" in web.get("redirect_u
 print("GOOGLE_OIDC_PREFLIGHT: files present, root 0600, values and redirect consistent (secrets withheld)")
 PY
 deployed=1
-rsync -a --checksum --exclude='.git/' --exclude='.venv/' --exclude='*.db' --exclude='*.db-*' --exclude='*.sqlite' --exclude='*.sqlite-*' --exclude='*.sqlite3' --exclude='*.sqlite3-*' --exclude='.env' --exclude='.env.*' \
-  "$stage/" "$app/"
+# Same self-diagnosis for the release copy; a failure here rolls back.
+install_log="$recovery_dir/install-rsync.log"
+if ! rsync -a --checksum --exclude='.git/' --exclude='.venv/' --exclude='*.db' --exclude='*.db-*' --exclude='*.sqlite' --exclude='*.sqlite-*' --exclude='*.sqlite3' --exclude='*.sqlite3-*' --exclude='.env' --exclude='.env.*' "$stage/" "$app/" 2>"$install_log"; then
+  echo "::error::Release copy into the application directory failed (rsync)."
+  while IFS= read -r rsync_line; do
+    echo "::error::rsync reported: ${rsync_line:0:300}"
+  done < <(grep -v '^[[:space:]]*$' "$install_log" | head -5 || true)
+  echo "::error::Free space in \$HOME: $(df -Pk "$HOME" 2>/dev/null | awk 'NR==2{print $4 " KB available of " $2 " KB"}')"
+  exit 1
+fi
 "$app/.venv/bin/python" -m pip install -e "$app" --disable-pip-version-check -q
 "$app/.venv/bin/python" -m compileall -q "$app/iachat"
 # Point IAchat at Router only (never echo credentials).
@@ -358,4 +379,21 @@ fi
 # before restoring it. This marker is private and never printed in logs.
 sudo -n sha256sum "$dropin" | awk '{print $1}' > "$stage/.dropin-deployed-sha256"
 deployed=0
+# Keep the snapshot store bounded: the three newest releases stay available for
+# an authorized rollback and older copies are removed, so repeated deployments
+# cannot exhaust the disk. Only this script's own private run-ID directories are
+# touched, and a pruning problem never fails a release whose checks passed.
+pruned=0
+while IFS= read -r old_snapshot; do
+  case "$old_snapshot" in
+    "$recovery_base"/*)
+      if rm -rf -- "$old_snapshot"; then
+        pruned=$((pruned + 1))
+      else
+        echo "::warning::Could not prune old recovery snapshot: $old_snapshot"
+      fi
+      ;;
+  esac
+done < <(find "$recovery_base" -mindepth 1 -maxdepth 1 -type d -printf '%T@ %p\n' | sort -rn | tail -n +4 | cut -d' ' -f2-)
+[[ "$pruned" -eq 0 ]] || echo "Recovery snapshots pruned: $pruned (three newest retained)"
 echo "IAchat deployed successfully (HTTP/auth/CI verified; live inference NOT verified unless explicitly run)"
