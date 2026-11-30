@@ -31,6 +31,22 @@ ANSWER_SHAPE_GUIDANCE = (
 )
 
 
+# Router stop reasons that mean the output budget ended the answer.
+_CUT_FINISH_REASONS = frozenset({"length", "max_tokens", "max_output_tokens"})
+
+
+def _router_reports_cut(result: dict) -> bool:
+    """Trust the Router's own stop reason; older Routers simply omit it.
+
+    Without this the application can only guess a cut from the text's shape,
+    which misses an answer that ends on a complete word.
+    """
+    if result.get("truncated") is True:
+        return True
+    reason = result.get("finish_reason")
+    return isinstance(reason, str) and reason.strip().lower() in _CUT_FINISH_REASONS
+
+
 def _join_continuation(head: str, tail: str) -> str:
     """Append the missing tail, dropping a repeated fragment of the cut text."""
     piece = tail.strip()
@@ -76,8 +92,8 @@ class RouterFirstBackend:
             for item in messages[:-1]
             if item.get("role") in ("user", "assistant") and item.get("content")
         ]
-        answer = self._route(url, token, messages[-1]["content"], context, conversation, images)
-        answer = self._complete(answer, url, token, context, conversation)
+        answer, cut = self._route(url, token, messages[-1]["content"], context, conversation, images)
+        answer = self._complete(answer, url, token, context, conversation, cut)
 
         # The Router answers in one pass. Verify the answer delivers the datum
         # the question asked for and ask for one directed repair when it does
@@ -89,13 +105,14 @@ class RouterFirstBackend:
                  {"role": "assistant", "content": head},
                  {"role": "user", "content": instruction}],
                 None,
-            )
+            )[0]
 
         return refine(messages[-1]["content"], answer, ask,
                       structured=wants_structured_output(messages))
 
     def _route(self, url: str, token: str, task: str, context: str,
-               conversation: list[dict[str, str]], images: list[str] | None) -> str:
+               conversation: list[dict[str, str]], images: list[str] | None) -> tuple[str, bool]:
+        """Ask the Router and report whether it says the answer was cut."""
         # Render Free can cold-start after idle. Retry gateway errors only;
         # no fallback to a provider and never retry authentication failures.
         for attempt in range(2):
@@ -142,17 +159,19 @@ class RouterFirstBackend:
         answer = result.get("text")
         if not result.get("ok") or not isinstance(answer, str) or not answer.strip():
             raise RuntimeError("router_failed")
-        return answer.strip()
+        return answer.strip(), _router_reports_cut(result)
 
     def _complete(self, answer: str, url: str, token: str, context: str,
-                  conversation: list[dict[str, str]]) -> str:
-        # The Router's provider budget can end an answer mid-phrase. Ask for the
+                  conversation: list[dict[str, str]], truncated: bool = False) -> str:
+        # The provider's output budget can end an answer mid-phrase. Ask for the
         # missing tail instead of presenting a cut message as if it were done.
+        # Two independent signals decide: what the Router reports and what the
+        # text still shows open.
         for _ in range(2):
-            if not _looks_truncated(answer):
+            if not truncated and not _looks_truncated(answer):
                 break
             try:
-                tail = self._route(
+                tail, truncated = self._route(
                     url, token, CONTINUATION_PROMPT, context,
                     [*conversation,
                      {"role": "assistant", "content": answer},
@@ -162,6 +181,9 @@ class RouterFirstBackend:
             except RuntimeError:
                 break
             answer = _join_continuation(answer, tail)
+        if truncated:
+            # No prompt, no content: only the fact that the answer may be cut.
+            logger.warning("IACHAT_ANSWER_DIAG truncated_after_continuation=true")
         return answer.strip()
 
 
