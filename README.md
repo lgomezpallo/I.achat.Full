@@ -61,7 +61,9 @@ IAchat conversa y conserva el hilo. No selecciona proveedores, no administra cla
 
 ## Persistencia real en despliegue
 
-**Importante:** SQLite guarda los datos en el archivo definido por `IACHAT_DB`. El contenedor utiliza `/data/iachat.db`, pero declarar `VOLUME /data` **no crea automáticamente un disco persistente** en el servicio de hosting. Configurar y verificar un volumen/disk persistente montado en `/data`; comprobar la retención de las conversaciones y memorias tras reinicio y redespliegue. Sin volumen persistente el historial y la memoria pueden perderse.
+**Importante:** SQLite guarda los datos en el archivo definido por `IACHAT_DB`. El contenedor utiliza `/data/iachat.db`, pero declarar `VOLUME /data` **no crea automáticamente un disco persistente** en el servicio de hosting. Si se despliega con Docker, configurar y verificar un volumen/disk persistente montado en `/data`; comprobar la retención de las conversaciones y memorias tras reinicio y redespliegue. Sin volumen persistente el historial y la memoria pueden perderse.
+
+En el despliegue real en Oracle (systemd, sin contenedor) **`/data` no existe**: es una ruta que sólo declara el `Dockerfile` y no interviene en esa instalación. La base vive en `~/Proyecto/Datos/IAchat/iachat.db` y los respaldos en `/var/backups/iachat`, ambos sobre `/dev/sda1`, el **único disco de arranque** de la VM (sin volumen adicional ni iSCSI). Ese disco sobrevive reinicios y redespliegues, pero no la terminación de la instancia. Verificado con el workflow de sólo lectura `oracle-readonly-access.yml`; ver [docs/DEPLOY_ORACLE.md](docs/DEPLOY_ORACLE.md#almacenamiento-de-la-vm-verificado).
 
 La memoria actual se guarda **explícitamente** desde el panel Memoria de la PWA. No extrae recuerdos automáticamente, ni resume conversaciones, ni promete búsqueda semántica. Hasta 30 recuerdos (máximo 6000 caracteres combinados de contexto) se envían como referencias al Router en cada mensaje. El historial guardado y los recuerdos son entidades independientes.
 
@@ -76,7 +78,7 @@ sudo bash scripts/install_backup_timer.sh ~/Proyecto/Aplicaciones/IAchat
 python3 scripts/verify_backup.py /var/backups/iachat/iachat-AAAAMMDDTHHMMSSZ.db
 ```
 
-El verificador abre la copia en sólo lectura, corre `integrity_check` y `foreign_key_check` e informa únicamente conteos de filas, nunca contenido. `python3 scripts/restore_drill.py` va un paso más allá: copia el snapshot más reciente a un temporal privado, lo abre como base restaurada (lectura y escritura), comprueba integridad y conteos, y borra la copia. El despliegue lo ejecuta en cada publicación. Restaurar es manual y con el servicio detenido: copiar el archivo sobre `IACHAT_DB` (root, `0600`), borrar `-wal`/`-shm` viejos y reiniciar `iachat`. El respaldo vive en la misma VM: para protegerlo de perder el host hay que copiarlo afuera, y no reemplaza verificar que `/data` sea un volumen persistente.
+El verificador abre la copia en sólo lectura, corre `integrity_check` y `foreign_key_check` e informa únicamente conteos de filas, nunca contenido. `python3 scripts/restore_drill.py` va un paso más allá: copia el snapshot más reciente a un temporal privado, lo abre como base restaurada (lectura y escritura), comprueba integridad y conteos, y borra la copia. El despliegue lo ejecuta en cada publicación. Restaurar es manual y con el servicio detenido: copiar el archivo sobre `IACHAT_DB` (root, `0600`), borrar `-wal`/`-shm` viejos y reiniciar `iachat`. El respaldo vive en la misma VM y en el mismo disco (`/dev/sda1`) que la base: para protegerlo de perder el host hay que copiarlo afuera.
 
 ## Sugerencias de memoria
 

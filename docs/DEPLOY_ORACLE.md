@@ -61,7 +61,15 @@ El primer snapshot se ejecuta durante el despliegue. Si falla se emite `::warnin
 - `sudo systemctl list-timers iachat-backup.timer` confirma la próxima corrida; `journalctl -u iachat-backup` muestra fallos.
 - `python3 scripts/verify_backup.py ARCHIVO` prueba que la copia abre, pasa `integrity_check` y `foreign_key_check`, e informa sólo conteos de filas.
 - Cada despliegue corre además `python3 scripts/restore_drill.py`: copia el snapshot más nuevo a un temporal privado, lo abre en modo lectura-escritura, verifica integridad y conteos, y borra la copia. Si falla emite un `::warning::` con el nombre del error, sin datos de usuarios.
-- Restaurar es manual y con el servicio detenido: copiar el snapshot sobre `IACHAT_DB` como root `0600`, borrar `-wal`/`-shm` viejos y reiniciar. El respaldo vive en la misma VM, así que hay que copiarlo fuera del host para protegerlo de perder la máquina; tampoco reemplaza verificar el volumen persistente de `/data`.
+- Restaurar es manual y con el servicio detenido: copiar el snapshot sobre `IACHAT_DB` como root `0600`, borrar `-wal`/`-shm` viejos y reiniciar. El respaldo vive en la misma VM y en el mismo disco que la base, así que hay que copiarlo fuera del host para protegerlo de perder la máquina.
+
+### Almacenamiento de la VM (verificado)
+
+En la VM **no existe `/data`**. Esa ruta sólo la declara el `Dockerfile` (`ENV IACHAT_DB=/data/iachat.db`, `VOLUME ["/data"]`) y no interviene en el despliegue systemd: no hay que montar ni verificar ningún volumen en `/data`.
+
+La base (`~/Proyecto/Datos/IAchat/iachat.db`) y los respaldos (`/var/backups/iachat`) están sobre `/dev/sda1`, el **único disco de arranque** de la instancia: no hay volumen de bloque adicional ni sesiones iSCSI. Ese disco sobrevive reinicios y redespliegues, pero no la terminación de la instancia; por eso el respaldo debe copiarse fuera.
+
+Comprobado con el workflow de sólo lectura `.github/workflows/oracle-readonly-access.yml`: `DATA_DB=/home/ubuntu/Proyecto/Datos/IAchat/iachat.db`, `DATA_DB_PRESENT=yes`, `DATA_DB_MOUNT=/dev/sda1 ext4`, `DATA_ROOT_MOUNT=/dev/sda1 ext4`, `DATA_HOME_MOUNT=/dev/sda1 ext4`, `DATA_PATH_PRESENT=no`, `DISK_LAYOUT=sda 46.6G disk`, `ISCSI_SESSIONS=0`. No hace falta volver a buscarlo: `/data` no existe en la VM.
 
 ## Advertencias
 
