@@ -22,7 +22,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: lgomezpallo/R.outer.full
-          ref: d4ef3f3b01abc18b41611f1d01dce2b0cd32610d
+          ref: 8f46e6ea127f82584220ba8b3cb5f23a01cf26a1
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:
