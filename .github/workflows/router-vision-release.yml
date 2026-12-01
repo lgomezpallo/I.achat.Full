@@ -31,6 +31,15 @@ jobs:
         run: |
           python -m pip install -e ".[dev]"
           python -m pytest -q
+      # El checkout por defecto es el repositorio del Router, que no trae el
+      # preflight de acceso a Oracle. Sin este segundo checkout el paso
+      # siguiente moría con exit 127 (archivo inexistente) antes de tocar el host.
+      - name: Checkout de los scripts de despliegue
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          path: .deploy-scripts
+          persist-credentials: false
       - name: Identidad de Oracle y preparar SSH
         env:
           ORACLE_HOST: ${{ secrets.ORACLE_HOST }}
@@ -38,7 +47,7 @@ jobs:
           ORACLE_SSH_KEY: ${{ secrets.ORACLE_SSH_KEY }}
         run: |
           set -euo pipefail
-          bash scripts/oracle_ssh_preflight.sh --connect
+          bash .deploy-scripts/scripts/oracle_ssh_preflight.sh --connect
           test -n "$ORACLE_HOST" && test -n "$ORACLE_USER" && test -n "$ORACLE_SSH_KEY"
           install -d -m 700 "$HOME/.ssh"
           printf '%s\n' "$ORACLE_SSH_KEY" > "$HOME/.ssh/id_ed25519"
@@ -53,7 +62,7 @@ jobs:
           ORACLE_USER: ${{ secrets.ORACLE_USER }}
         run: |
           set -euo pipefail
-          tar --exclude='.git' --exclude='.github' --exclude='__pycache__' --exclude='.pytest_cache' -czf /tmp/router-vision-release.tar.gz .
+          tar --exclude='.git' --exclude='.github' --exclude='.deploy-scripts' --exclude='__pycache__' --exclude='.pytest_cache' -czf /tmp/router-vision-release.tar.gz .
           SSH_OPTS="-o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15"
           scp $SSH_OPTS /tmp/router-vision-release.tar.gz "$ORACLE_USER@$ORACLE_HOST:/tmp/router-vision-release-$GITHUB_RUN_ID.tar.gz"
           ssh $SSH_OPTS "$ORACLE_USER@$ORACLE_HOST" "bash -s -- $GITHUB_RUN_ID" <<'REMOTE'
