@@ -7,6 +7,23 @@ from iachat.backend import RouterBackend
 from iachat.store import ConversationStore
 
 
+def test_template_only_router_answer_is_retried_then_rejected(monkeypatch):
+    client = RouterBackend("http://router:8010", token="testing")
+    answers = iter(["<|start|>assistant", "<|start|>assistant"])
+    monkeypatch.setattr(client, "_route", lambda *args, **kwargs: (next(answers), False))
+    with pytest.raises(RuntimeError, match="router_failed"):
+        client.answer([{"role": "user", "content": "Hola"}])
+
+
+def test_template_prefix_is_stripped_from_the_router_answer(monkeypatch):
+    client = RouterBackend("http://router:8010", token="testing")
+    monkeypatch.setattr(
+        client, "_route",
+        lambda *args, **kwargs: ("<|start|>assistant\n\nHola, ¿qué necesitás?", False),
+    )
+    assert client.answer([{"role": "user", "content": "Hola"}]) == "Hola, ¿qué necesitás?"
+
+
 @pytest.mark.parametrize("case", ["unauthorized", "rate_limit", "bad_gateway", "invalid_json", "empty_answer", "network"])
 def test_router_failure_is_non_destructive(monkeypatch, tmp_path, case):
     previous_store = module.store

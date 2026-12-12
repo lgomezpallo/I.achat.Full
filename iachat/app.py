@@ -1,4 +1,5 @@
 from __future__ import annotations
+import contextvars
 import os
 import json
 import hmac
@@ -68,18 +69,24 @@ class PasswordChange(BaseModel):
 @app.post("/auth/login")
 def login(payload: LoginInput, response: Response):
     username = payload.username.strip().lower()
+    secret = os.getenv("IACHAT_AUTH_SECRET", "")
+    if not secret:
+        raise HTTPException(503, "auth_not_configured")
     valid = store.verify_user(username, payload.password)
     if not valid and username == "admin" and store.get_user("admin") is None:
         legacy = os.getenv("IACHAT_PASSWORD", "")
-        if legacy and hmac.compare_digest(payload.password, legacy):
+        try:
+            legacy_ok = bool(legacy) and hmac.compare_digest(
+                payload.password.encode("utf-8"), legacy.encode("utf-8")
+            )
+        except TypeError:
+            legacy_ok = False
+        if legacy_ok:
             store.create_user("admin", payload.password, admin=True)
             valid = True
     if not valid:
         store.audit(username or "desconocido", "login_failed")
         raise HTTPException(401, "invalid_credentials")
-    secret = os.getenv("IACHAT_AUTH_SECRET", "")
-    if not secret:
-        raise HTTPException(503, "auth_not_configured")
     expiry = str(int(time.time()) + 60 * 60 * 24 * 30)
     signature = hmac.new(secret.encode(), (username + "." + expiry).encode(), hashlib.sha256).hexdigest()
     response.set_cookie("iachat_session", username + "." + expiry + "." + signature, httponly=True, secure=True, samesite="lax", max_age=2592000)
@@ -403,6 +410,23 @@ def _save_chat_history(conversation_id: str, history: list[dict], owner: str, pr
         raise
 
 
+# Set by /api/chat/stream only, and only while its model call runs. A plain
+# /api/chat request leaves it empty, so the usual single response is used.
+_STREAM_SINK = contextvars.ContextVar("iachat_stream_sink", default=None)
+
+
+def _model_answer(backend, messages: list[dict], images: list[str] | None = None) -> str:
+    """One model call, sending text pieces to the stream sink when it exists."""
+    sink = _STREAM_SINK.get()
+    if sink is not None and getattr(backend, "STREAMS_ANSWER", False):
+        if images:
+            return backend.answer(messages, images=images, on_delta=sink)
+        return backend.answer(messages, on_delta=sink)
+    if images:
+        return backend.answer(messages, images=images)
+    return backend.answer(messages)
+
+
 @app.post("/api/chat", response_model=MessageOutput)
 def chat(message: MessageInput, request: Request, background_tasks: BackgroundTasks):
     owner = _user(request)
@@ -717,12 +741,12 @@ def chat(message: MessageInput, request: Request, background_tasks: BackgroundTa
             visual_task = content_for_router.strip() or "Describí las imágenes adjuntas."
             visual_task += "\n\nImágenes disponibles para esta consulta, en orden:\n" + visual_labels
             messages_for_router = [*memory_context, *recent_history, *web_tool_messages, {"role": "user", "content": visual_task}]
-            answer = get_backend().answer(messages_for_router, images=chosen_images)
+            answer = _model_answer(get_backend(), messages_for_router, images=chosen_images)
         elif wants_previous and not previous_images:
             answer = "No tengo disponible la imagen anterior para analizarla. Volvé a adjuntarla."
         else:
             messages_for_router = [*memory_context, *recent_history, *web_tool_messages, {"role": "user", "content": content_for_router or "Describí las imágenes adjuntas."}]
-            answer = get_backend().answer(messages_for_router)
+            answer = _model_answer(get_backend(), messages_for_router)
         model_ms = int((time.monotonic() - model_started) * 1000)
     except httpx.HTTPStatusError as exc:
         raise HTTPException(503, "providers_http_error") from exc
@@ -764,6 +788,76 @@ def chat(message: MessageInput, request: Request, background_tasks: BackgroundTa
         updated = [*history, {"role": "user", "content": visible_text}, assistant_record]
         _save_chat_history(conversation_id, updated, owner, message.project.strip())
     return MessageOutput(conversation_id=conversation_id, answer=answer, history=updated, web_sources=web_sources)
+
+
+@app.post("/api/chat/stream")
+def chat_stream(message: MessageInput, request: Request, background_tasks: BackgroundTasks):
+    """Same chat flow as /api/chat, answered as server-sent events.
+
+    Events: ``delta`` with a text piece while the model writes, then one
+    ``done`` with the final answer and its metadata, or ``error`` with the
+    HTTP status the plain endpoint would have returned. The final answer is
+    authoritative: it can differ from the pieces when IAchat repairs or
+    completes it, so the client must replace the preview at the end.
+    """
+    _user(request)  # Authenticate before the stream starts: a plain 401.
+    import contextvars as _contextvars
+    import json as _json
+    import queue
+    import threading
+    from fastapi.responses import StreamingResponse
+
+    def events():
+        pieces: "queue.Queue[object]" = queue.Queue()
+        outcome: dict = {}
+
+        def sink(piece: str) -> None:
+            pieces.put(piece)
+
+        def work() -> None:
+            _STREAM_SINK.set(sink)
+            try:
+                outcome["ok"] = chat(message, request, background_tasks)
+            except HTTPException as exc:
+                outcome["error"] = (exc.status_code, str(exc.detail))
+            except Exception:
+                logger.warning("IACHAT_STREAM_CHAT_FAILED")
+                outcome["error"] = (500, "internal_error")
+            finally:
+                pieces.put(None)
+
+        context = _contextvars.copy_context()
+        threading.Thread(target=context.run, args=(work,), daemon=True).start()
+        # Open the stream at once so no proxy buffers an empty body.
+        yield ": iachat stream\n\n"
+        while True:
+            piece = pieces.get()
+            if piece is None:
+                break
+            yield "data: " + _json.dumps({"delta": piece}, ensure_ascii=False) + "\n\n"
+        if "error" in outcome:
+            status, detail = outcome["error"]
+            yield "data: " + _json.dumps(
+                {"error": detail, "status": status}, ensure_ascii=False
+            ) + "\n\n"
+            return
+        result = outcome.get("ok")
+        history = list(getattr(result, "history", []) or [])
+        last = history[-1] if history else {}
+        yield "data: " + _json.dumps({
+            "done": True,
+            "conversation_id": getattr(result, "conversation_id", ""),
+            "answer": getattr(result, "answer", ""),
+            "history": history,
+            "web_sources": list(getattr(result, "web_sources", []) or []),
+            "elapsed_ms": last.get("elapsed_ms"),
+            "completed_at": last.get("completed_at"),
+        }, ensure_ascii=False) + "\n\n"
+
+    return StreamingResponse(events(), media_type="text/event-stream", headers={
+        "Cache-Control": "no-store",
+        "X-Accel-Buffering": "no",
+    })
 
 
 # --- Quick notes, reminders, templates and project instructions ----------

@@ -14,6 +14,26 @@ import re
 # Cierres que prueban que la frase terminó y no hubo corte por presupuesto.
 _TERMINALS = (".", "!", "?", "…", "»", '"', "'")
 
+# Artefactos de plantilla de chat que algunos proveedores filtran en el texto.
+# `<|start|>assistant` no es una respuesta: es el prefijo del turno del modelo.
+_LEADING_TEMPLATE = re.compile(
+    r"(?i)^(?:\s*<\|[a-z0-9_]+\|>\s*)+(?:assistant|user|system)?\s*[:>\-]?\s*"
+)
+_TEMPLATE_TOKENS = re.compile(r"(?i)<\|[a-z0-9_]+\|>|\[/?INST\]")
+
+
+def strip_control_tokens(text: str) -> str:
+    """Quita tokens de plantilla que un proveedor filtró en su texto.
+
+    Una respuesta compuesta sólo por el prefijo de plantilla queda vacía, así
+    el llamador puede reintentar en lugar de mostrar ``<|start|>assistant``
+    como si fuera la contestación.
+    """
+    if not isinstance(text, str):
+        return ""
+    cleaned = _LEADING_TEMPLATE.sub("", text)
+    return _TEMPLATE_TOKENS.sub("", cleaned).strip()
+
 # (nombre del dato, lo que la pregunta pide, lo que la respuesta debe traer)
 _FAMILIES = (
     (

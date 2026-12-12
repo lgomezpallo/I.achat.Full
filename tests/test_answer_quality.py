@@ -10,8 +10,16 @@ from iachat.answer_quality import (
     looks_truncated,
     quality_gaps,
     refine,
+    strip_control_tokens,
     wants_structured_output,
 )
+
+
+def test_template_prefix_is_never_shown_as_an_answer():
+    assert strip_control_tokens("<|start|>assistant") == ""
+    assert strip_control_tokens("<|start|>assistant\n\nRiver ganó 6 a 1.") == "River ganó 6 a 1."
+    assert strip_control_tokens("River ganó 6 a 1.<|end|>") == "River ganó 6 a 1."
+    assert strip_control_tokens("Respuesta normal.") == "Respuesta normal."
 
 
 def test_question_about_duration_answered_with_distances_is_repaired():

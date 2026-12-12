@@ -14,8 +14,11 @@ def test_timing_is_not_added_to_error_messages():
     assert "meta.textContent=clock+" in HTML
 
 
-def test_sources_and_timing_rehydrate_from_same_history_metadata():
-    assert "if(m.role==='assistant')addAssistantMetadata(node,m.web_sources,m.elapsed_ms,m.completed_at)" in HTML
-    assert "lastMessage.web_sources||d.web_sources" in HTML
+def test_timing_rehydrates_from_history_metadata():
+    assert "if(m.role==='assistant')addAssistantMetadata(node,m.elapsed_ms,m.completed_at)" in HTML
     assert "lastMessage.completed_at||new Date().toISOString()" in HTML
-    assert "if(sourcesBox.querySelector('a'))node.append(sourcesBox)" in HTML
+
+
+def test_recovered_sources_are_not_rendered_in_the_chat():
+    assert "Fuentes recuperadas" not in HTML
+    assert "sourcesBox" not in HTML

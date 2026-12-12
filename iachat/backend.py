@@ -1,4 +1,5 @@
 from __future__ import annotations
+import json
 import os
 import logging
 import time
@@ -7,6 +8,7 @@ import httpx
 from .answer_quality import (
     looks_truncated as _looks_truncated,  # compat: tests import it from here
     refine,
+    strip_control_tokens,
     wants_structured_output,
 )
 
@@ -33,6 +35,26 @@ ANSWER_SHAPE_GUIDANCE = (
 
 # Router stop reasons that mean the output budget ended the answer.
 _CUT_FINISH_REASONS = frozenset({"length", "max_tokens", "max_output_tokens"})
+
+# Values of IACHAT_ROUTER_STREAM that turn on the piece-by-piece first pass.
+_STREAM_FLAGS = frozenset({"1", "true", "yes", "on"})
+
+
+def _sse_payloads(body: str):
+    """Yield the JSON objects carried by a ``text/event-stream`` body."""
+    for line in body.splitlines():
+        line = line.strip()
+        if not line.startswith("data:"):
+            continue
+        data = line[5:].strip()
+        if not data or data == "[DONE]":
+            continue
+        try:
+            payload = json.loads(data)
+        except ValueError:
+            continue
+        if isinstance(payload, dict):
+            yield payload
 
 
 def _router_reports_cut(result: dict) -> bool:
@@ -62,12 +84,24 @@ def _join_continuation(head: str, tail: str) -> str:
 
 class RouterFirstBackend:
     """Strict Router transport. Never claim Router success from a direct-provider fallback."""
+
+    # True when this backend can send the answer in pieces through on_delta.
+    STREAMS_ANSWER = True
+
     def __init__(self, url: str | None = None, token: str | None = None, timeout_s: float = 65.0):
         self.url = url
         self.token = token
         self.timeout_s = timeout_s
 
-    def answer(self, messages: list[dict[str, str]], images: list[str] | None = None) -> str:
+    def answer(self, messages: list[dict[str, str]], images: list[str] | None = None,
+               on_delta=None) -> str:
+        """Answer the last user turn.
+
+        ``on_delta`` is called with each text piece of the first pass when
+        Router supports it (see ``_stream``). The returned text is the final,
+        checked answer: a repair or a continuation can differ from the pieces
+        already shown, so the caller must replace the preview at the end.
+        """
         if not messages or messages[-1].get("role") != "user":
             raise ValueError("last_message_must_be_user")
         url = (self.url if self.url is not None else os.getenv("ROUTER_URL", "")).strip().rstrip("/")
@@ -92,7 +126,28 @@ class RouterFirstBackend:
             for item in messages[:-1]
             if item.get("role") in ("user", "assistant") and item.get("content")
         ]
-        answer, cut = self._route(url, token, messages[-1]["content"], context, conversation, images)
+        streamed = None
+        if on_delta is not None:
+            streamed = self._stream(
+                url, token, messages[-1]["content"], context, conversation, images, on_delta
+            )
+        if streamed is not None:
+            answer, cut = streamed
+        else:
+            answer, cut = self._route(
+                url, token, messages[-1]["content"], context, conversation, images
+            )
+        answer = strip_control_tokens(answer)
+        if not answer:
+            # Un proveedor puede devolver sólo el prefijo de la plantilla
+            # ("<|start|>assistant"). Pedir una vez más es preferible a mostrar
+            # ese artefacto como contestación.
+            answer, cut = self._route(
+                url, token, messages[-1]["content"], context, conversation, images
+            )
+            answer = strip_control_tokens(answer)
+        if not answer:
+            raise RuntimeError("router_failed")
         answer = self._complete(answer, url, token, context, conversation, cut)
 
         # The Router answers in one pass. Verify the answer delivers the datum
@@ -109,6 +164,65 @@ class RouterFirstBackend:
 
         return refine(messages[-1]["content"], answer, ask,
                       structured=wants_structured_output(messages))
+
+    def _stream(self, url: str, token: str, task: str, context: str,
+                conversation: list[dict[str, str]], images: list[str] | None,
+                on_delta) -> tuple[str, bool] | None:
+        """First pass in pieces, when Router supports it.
+
+        Off by default. Turn it on with ``IACHAT_ROUTER_STREAM=1`` only when
+        Router answers ``text/event-stream``: one ``data: {"delta": "..."}``
+        per piece and a final ``data: {"done": true, "finish_reason": ...}``
+        (``[DONE]`` is also accepted). Returns None when the stream is off or
+        Router replies with a normal JSON body, so the caller asks as usual
+        and nothing is lost.
+        """
+        if os.getenv("IACHAT_ROUTER_STREAM", "").strip().lower() not in _STREAM_FLAGS:
+            return None
+        try:
+            response = httpx.post(
+                url + "/route",
+                headers={"Authorization": "Bearer " + token,
+                         "Accept": "text/event-stream"},
+                json={
+                    "task": task,
+                    "context": context,
+                    "conversation": conversation,
+                    "required_capabilities": ["chat", "vision"] if images else ["chat"],
+                    "images": images or [],
+                    "application_name": "iachat",
+                    "stream": True,
+                },
+                timeout=max(self.timeout_s, 90.0),
+            )
+        except httpx.TimeoutException as exc:
+            raise RuntimeError("router_transport_timeout") from exc
+        except httpx.ConnectError as exc:
+            raise RuntimeError("router_transport_connect") from exc
+        except httpx.RemoteProtocolError as exc:
+            raise RuntimeError("router_transport_protocol") from exc
+        except httpx.RequestError as exc:
+            raise RuntimeError("router_transport_other") from exc
+        if response.status_code in (401, 403):
+            raise RuntimeError("router_auth_rejected")
+        if response.status_code != 200:
+            raise RuntimeError("router_http_" + str(response.status_code))
+        if "text/event-stream" not in response.headers.get("content-type", "").lower():
+            return None
+        pieces: list[str] = []
+        cut = False
+        for payload in _sse_payloads(response.text):
+            delta = payload.get("delta")
+            if isinstance(delta, str) and delta:
+                pieces.append(delta)
+                on_delta(delta)
+            if payload.get("done") is True or payload.get("ok") is False:
+                cut = _router_reports_cut(payload)
+                break
+        answer = "".join(pieces).strip()
+        if not answer:
+            raise RuntimeError("router_failed")
+        return answer, cut
 
     def _route(self, url: str, token: str, task: str, context: str,
                conversation: list[dict[str, str]], images: list[str] | None) -> tuple[str, bool]:
@@ -180,6 +294,9 @@ class RouterFirstBackend:
                 )
             except RuntimeError:
                 break
+            tail = strip_control_tokens(tail)
+            if not tail:
+                break
             answer = _join_continuation(answer, tail)
         if truncated:
             # No prompt, no content: only the fact that the answer may be cut.
@@ -248,7 +365,12 @@ class ProviderBackend:
             for name, env, _, defaults in cls.PROVIDERS
         )
 
-    def answer(self, messages: list[dict[str, str]], images: list[str] | None = None) -> str:
+    # The integrated providers answer in one response; on_delta is accepted
+    # for a common call site and ignored.
+    STREAMS_ANSWER = False
+
+    def answer(self, messages: list[dict[str, str]], images: list[str] | None = None,
+               on_delta=None) -> str:
         if not messages or messages[-1].get("role") != "user":
             raise ValueError("last_message_must_be_user")
         guidance = {
@@ -279,18 +401,20 @@ class ProviderBackend:
                 {"type": "text", "text": last["content"]},
                 *({"type": "image_url", "image_url": {"url": src}} for src in images),
             ]
-        answer = self._dispatch(prepared, bool(images))
+        answer = strip_control_tokens(self._dispatch(prepared, bool(images)))
+        if not answer:
+            raise RuntimeError("providers_failed")
 
         # Same check the Router path uses: an answer that never reaches the
         # asked datum is repaired once, and a failed repair keeps the original.
         def ask(instruction: str, head: str = answer) -> str:
-            return self._dispatch(prepared + [
+            return strip_control_tokens(self._dispatch(prepared + [
                 {"role": "assistant", "content": head},
                 {"role": "user", "content": instruction},
-            ], bool(images))
+            ], bool(images)))
 
-        return refine(messages[-1]["content"], answer, ask,
-                      structured=wants_structured_output(messages))
+        return strip_control_tokens(refine(messages[-1]["content"], answer, ask,
+                                           structured=wants_structured_output(messages)))
 
     def _dispatch(self, prepared: list[dict], vision: bool = False) -> str:
         """Send prepared messages through the allowlisted providers, in order."""
