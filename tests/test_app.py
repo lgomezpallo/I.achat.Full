@@ -147,6 +147,10 @@ def test_installable_pwa():
     # The shell, the manifest and the worker must request the same versioned icons.
     assert all(source in worker.text for source in sources)
     assert "/icons/icon-192.png?v=" in client.get("/").text
+    # The version follows the drawing, so a new icon gets a new URL by itself.
+    import hashlib
+    digest = hashlib.sha256(client.get("/icons/icon-192.png").content).hexdigest()[:10]
+    assert all(source.endswith(f"?v={digest}") for source in sources)
 
 def test_pwa_icons_are_png():
     for size in (192, 512):

@@ -1,3 +1,7 @@
+import hashlib
+
+from .icon import render_icon
+
 HTML = r"""<!doctype html>
 <html lang="es"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -798,10 +802,15 @@ document.getElementById('findInput').addEventListener('keydown',function(e){if(e
 init();if('serviceWorker' in navigator)navigator.serviceWorker.register('/sw.js');
 </script></body></html>"""
 
-# The icon is drawn, not a file: bump this number whenever its drawing changes.
-# Browsers, the service worker and installed apps key the image by URL, so a new
-# query string is the only reliable way to replace a cached icon.
-ICON_VERSION = "2"
+# The icon is drawn, not a file. Browsers, the service worker and installed apps
+# key the image by URL, so a new query string is the only reliable way to replace
+# a cached icon. The version is the digest of the drawing itself, so any change in
+# iachat/icon.py changes the URL on the next start: there is no number to bump.
+def _icon_version() -> str:
+    return hashlib.sha256(render_icon(192)).hexdigest()[:10]
+
+
+ICON_VERSION = _icon_version()
 
 
 def icon_url(size: int) -> str:
