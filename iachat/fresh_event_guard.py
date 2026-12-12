@@ -37,7 +37,7 @@ _REJECTION = (
     "No pude confirmar de forma confiable la próxima fecha. "
     "La información obtenida contiene una fecha que ya pasó, "
     "así que no voy a presentarla como futura. "
-    "Necesito fuentes actualizadas para responder con precisión."
+    "Prefiero no darte un dato viejo: si querés, lo vuelvo a chequear en un rato."
 )
 
 

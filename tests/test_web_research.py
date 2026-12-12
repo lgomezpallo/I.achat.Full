@@ -493,6 +493,26 @@ def test_web_answer_never_exposes_unconsulted_model_urls():
     assert "No citar" in grounded
 
 
+def test_trailing_sources_list_is_removed_from_the_answer():
+    from iachat.web_research import strip_source_trailer
+    answer = (
+        "Juegan el sábado 12 de diciembre a las 19:00 en La Plata.\n\n"
+        "---\n"
+        "Fuentes recuperadas (contenido no verificado independientemente):\n"
+        "1. [Página leída: horario y TV](https://example.com/nota-1)\n"
+        "2. [Resumen RSS](https://example.com/nota-2)\n"
+    )
+    assert strip_source_trailer(answer) == (
+        "Juegan el sábado 12 de diciembre a las 19:00 en La Plata."
+    )
+
+
+def test_prose_that_mentions_a_source_is_kept():
+    from iachat.web_research import strip_source_trailer
+    answer = "Fuentes del club confirmaron el horario.\n\nSe juega a las 19:00."
+    assert strip_source_trailer(answer) == answer
+
+
 def test_web_answer_with_no_sources_does_not_invent_citations():
     from iachat.web_research import ground_web_answer_urls
     assert "https://" not in ground_web_answer_urls(

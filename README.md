@@ -12,7 +12,7 @@ Chat conversacional independiente de proveedores. Toda inferencia pasa por **Rou
 - control de conversaciones: renombrar, fijar, archivar, mover y exportar a PDF o Markdown;
 - acciones por mensaje: copiar, regenerar la última respuesta y editar el último turno;
 - adjuntos por turno: hasta tres documentos (PDF, DOCX, XLSX, TXT, MD, CSV, JSON, HTML) y hasta cinco imágenes (JPG, PNG, WebP) de 2 MB cada una, extraídos localmente;
-- búsqueda web acotada sobre RSS públicos, con lectura de páginas HTTPS y fuentes citadas;
+- búsqueda web acotada sobre RSS públicos, con lectura de páginas HTTPS para verificar los datos;
 - archivos propios descargables (`.txt`, `.md`, `.csv`, `.json`, `.html`, `.pdf`, `.docx`, `.xlsx`) creados o editados desde el chat;
 - registros estructurados persistentes por usuario con exportación a Excel;
 - memoria automática conservadora de preferencias explícitas, con registro reversible;

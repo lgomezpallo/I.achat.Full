@@ -19,30 +19,8 @@ article{margin:0 0 22px;padding:14px 16px;border:1px solid #303949;border-radius
 article.user{background:#22304a}
 h2{font-size:12px;text-transform:uppercase;letter-spacing:.08em;color:#aab6cb;margin:0 0 8px}
 .body{white-space:pre-wrap;overflow-wrap:anywhere}
-.sources{margin-top:12px;padding-top:10px;border-top:1px solid #303949;font-size:12px}
-.sources a{color:#9dbbff;overflow-wrap:anywhere}
 footer{color:#8897af;font-size:12px;margin-top:30px}
 """
-
-
-def _sources_html(sources: object) -> str:
-    if not isinstance(sources, list):
-        return ""
-    items: list[str] = []
-    for source in sources[:10]:
-        if not isinstance(source, dict):
-            continue
-        url = source.get("url")
-        if not isinstance(url, str) or not url.startswith("https://"):
-            continue
-        title = source.get("title") if isinstance(source.get("title"), str) else url
-        items.append(
-            '<li><a href="' + escape(url, quote=True)
-            + '" rel="noopener noreferrer nofollow">' + escape(title) + "</a></li>"
-        )
-    if not items:
-        return ""
-    return '<div class="sources">Fuentes recuperadas:<ul>' + "".join(items) + "</ul></div>"
 
 
 def render_share_page(title: str, history: list[dict], expires_at: int,
@@ -54,11 +32,9 @@ def render_share_page(title: str, history: list[dict], expires_at: int,
         role = "user" if message.get("role") == "user" else "assistant"
         who = "Vos" if role == "user" else "IAchat"
         content = str(message.get("content", ""))
-        sources = message.get("web_sources") if role == "assistant" else None
         blocks.append(
             '<article class="' + role + '"><h2>' + who + '</h2>'
-            '<div class="body">' + escape(content) + "</div>"
-            + _sources_html(sources) + "</article>"
+            '<div class="body">' + escape(content) + "</div></article>"
         )
     return (
         '<!doctype html><html lang="es"><head><meta charset="utf-8">'

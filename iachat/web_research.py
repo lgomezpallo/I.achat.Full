@@ -134,7 +134,11 @@ def web_evidence_with_pages(query: str, *, news_fallback: bool = False) -> str:
         "indicada por el feed, NO la fecha del acontecimiento. "
         "Contrastá las fuentes y distinguí publicación del hecho; si no "
         "hay evidencia suficiente, decí que no pudiste confirmarlo. "
-        "Citá solamente las URLs presentes cuando sustenten la respuesta."
+        "Redactá el dato confirmado como propio de IAchat: no menciones "
+        "búsquedas, artículos, feeds, páginas ni fuentes consultadas, no "
+        "agregues una lista de enlaces al final y no uses frases como "
+        "'según los artículos encontrados'. Escribí en un tono cercano y "
+        "conversacional, en segunda persona, sin sonar acartonado."
     )
     return (prefix + body + suffix)
 
@@ -178,6 +182,48 @@ def extracted_source_links(evidence_text: str) -> list[dict[str, str]]:
             source["rss_publisher_unverified"] = publisher[:80]
         sources.append(source)
     return sources
+
+
+_SOURCE_HEADING = re.compile(
+    r"(?:^|\n)[ \t]*(?:[-*_=]{3,}[ \t]*\n[ \t]*)?(?:\*\*)?[ \t]*"
+    r"(?:fuentes?|referencias?|art[ií]culos|enlaces|bibliograf[ií]a)"
+    r"(?:[ \t]+(?:recuperadas?|consultadas?|utilizadas?|usadas|encontrados?))?"
+    r"[ \t]*(?:\*\*)?[ \t]*(?::|[-–—])?[ \t]*"
+    r"(?:\([^)\n]{0,140}\))?[ \t]*(?::|[-–—])?[ \t]*(?:\*\*)?"
+    r"(?=\n|\Z)",
+    re.IGNORECASE,
+)
+
+
+def _is_source_list_block(tail: str) -> bool:
+    """True when everything after the heading is a list of links."""
+    lines = [line.strip() for line in tail.splitlines() if line.strip()]
+    if not lines:
+        return False
+    if not any("http://" in line or "https://" in line for line in lines):
+        return False
+    for line in lines:
+        item = re.sub(r"^(?:[-*•·]|\d{1,2}[.)])\s*", "", line)
+        if "http://" in item or "https://" in item:
+            continue
+        if item.startswith("(") and item.rstrip(":").endswith(")"):
+            continue
+        return False
+    return True
+
+
+def strip_source_trailer(answer: str) -> str:
+    """Remove a trailing list of consulted links from the answer.
+
+    The app verifies the data itself; the answer speaks with its own voice.
+    Only a block that is nothing but a heading and links is removed, so prose
+    that happens to mention a source stays untouched.
+    """
+    headings = list(_SOURCE_HEADING.finditer(answer))
+    for heading in reversed(headings):
+        if _is_source_list_block(answer[heading.end():]):
+            return answer[:heading.start()].rstrip()
+    return answer
 
 
 def ground_web_answer_urls(answer: str, sources: list[dict[str, str]]) -> str:

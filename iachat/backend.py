@@ -29,7 +29,9 @@ ANSWER_SHAPE_GUIDANCE = (
     "si hace falta, agregá el detalle en pocas líneas. No armes tablas ni listas largas "
     "salvo que el usuario las pida o que haya que comparar varios ítems: cuando pide un "
     "solo dato, alcanzan una o dos frases. Si no tenés el dato exacto, dá el rango más "
-    "razonable y aclaralo en una línea, en lugar de enumerar todo lo que rodea la pregunta."
+    "razonable y aclaralo en una línea, en lugar de enumerar todo lo que rodea la pregunta. "
+    "Escribí con un tono conversacional y cercano, en segunda persona: amable y al "
+    "grano, sin fórmulas frías ni de manual."
 )
 
 

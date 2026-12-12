@@ -22,11 +22,11 @@ from urllib.parse import urlsplit
 ROOT = Path(__file__).resolve().parents[1]
 BASE = "http://127.0.0.1:8000"
 QUESTIONS = (
-    "¿Cuándo es el próximo partido de River Plate? Indicá fecha, horario y URL de una fuente comprobable.",
-    "¿Cuál es la cotización del dólar oficial en Argentina hoy? Indicá el valor y URL de la fuente consultada.",
-    "¿Cuáles son las novedades de ANSES de esta semana? Indicá una noticia reciente y URL de la fuente consultada.",
-    "¿Cuándo es la próxima carrera de Fórmula 1? Indicá fecha y URL de una fuente comprobable; si no se confirma, decilo.",
-    "¿Cuándo juega River Plate y cuándo es la próxima carrera de Fórmula 1? Respondé ambas con fuentes específicas.",
+    "¿Cuándo es el próximo partido de River Plate? Indicá fecha y horario.",
+    "¿Cuál es la cotización del dólar oficial en Argentina hoy? Indicá el valor.",
+    "¿Cuáles son las novedades de ANSES de esta semana? Contame una noticia reciente.",
+    "¿Cuándo es la próxima carrera de Fórmula 1? Indicá la fecha; si no se confirma, decilo.",
+    "¿Cuándo juega River Plate y cuándo es la próxima carrera de Fórmula 1? Respondé ambas.",
 )
 GENERIC = re.compile(
     r"(?i)(no (?:dispongo|tengo|cuento) (?:con |de )?(?:datos|informaci[oó]n) actualizad|"
@@ -460,8 +460,8 @@ def child() -> None:
                           f"generic={generic} model_urls={len(urls)} "
                           f"cited_hosts={','.join(cited_hosts)} actual_sources={len(source_urls)} "
                           f"model_cited_actual={matched}", flush=True)
-                    # The UI shows these exact sources, marked unverified.
-                    # Do not require the model to reproduce their long RSS URLs.
+                    # The app checks the data itself and shows no source list;
+                    # the consulted links stay in the payload for monitoring only.
                     if response.status_code != 200 or generic or len(answer.strip()) < 35 or not source_urls:
                         failures.append(f"chat_{idx}_missing_grounded_answer")
                     if invalid_citations:

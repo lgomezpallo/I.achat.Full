@@ -15,6 +15,7 @@ from .store import ConversationStore
 from .google_auth import GoogleOIDC, OIDCError
 from fastapi.responses import RedirectResponse
 import re
+from .icon import render_icon
 from .web import HTML, MANIFEST, SERVICE_WORKER
 
 app = FastAPI(title="IAchat", version="0.3.0")
@@ -284,15 +285,6 @@ def _conversation_markdown(title: str, history: list[dict]) -> str:
     for item in history:
         who = "Vos" if item.get("role") == "user" else "IAchat"
         lines += ["## " + who, "", str(item.get("content", "")), ""]
-        sources = item.get("web_sources")
-        if isinstance(sources, list) and sources:
-            lines.append("Fuentes:")
-            for source in sources[:10]:
-                if (isinstance(source, dict) and isinstance(source.get("url"), str)
-                        and source["url"].startswith("https://")):
-                    lines.append("- " + str(source.get("title") or source["url"])
-                                 + ": " + source["url"])
-            lines.append("")
     return "\n".join(lines).strip() + "\n"
 
 # Startup must not spend inference quota. /api/router/status checks connectivity on demand.
@@ -301,41 +293,9 @@ def home():
     return HTML
 
 def _pwa_icon(size: int) -> bytes:
-    import struct
-    import zlib
-    from functools import lru_cache
+    from .icon import render_icon
     # Self-contained PNG icons: no asset hosting, extra libraries or binary commits.
-    bg = (16, 21, 30)
-    panel = (48, 67, 99)
-    blue = (117, 155, 247)
-    glyphs = {
-        "I": ("11111", "00100", "00100", "00100", "00100", "00100", "11111"),
-        "A": ("01110", "10001", "10001", "11111", "10001", "10001", "10001")
-    }
-    rows = []
-    for y in range(size):
-        row = bytearray()
-        for x in range(size):
-            u, v = x / size, y / size
-            cx = max(.18-u, 0, u-.82)
-            cy = max(.18-v, 0, v-.82)
-            col = panel if cx*cx+cy*cy < .13*.13 else bg
-            # IA monogram rendered into a unified 11x7 pixel glyph grid.
-            gx = int((u-.255)/.045)
-            gy = int((v-.345)/.045)
-            if 0 <= gy < 7 and 0 <= gx < 11:
-                if gx < 5 and glyphs["I"][gy][gx] == "1":
-                    col = blue
-                if gx >= 6 and glyphs["A"][gy][gx-6] == "1":
-                    col = blue
-            row.extend(col)
-        rows.append(b"\x00" + bytes(row))
-    def chunk(name, data):
-        return struct.pack(">I", len(data)) + name + data + struct.pack(">I", zlib.crc32(name+data)&0xffffffff)
-    return (b"\x89PNG\r\n\x1a\n"
-            + chunk(b"IHDR", struct.pack(">IIBBBBB", size, size, 8, 2, 0, 0, 0))
-            + chunk(b"IDAT", zlib.compress(b"".join(rows), 6))
-            + chunk(b"IEND", b""))
+    return render_icon(size)
 
 @app.get("/icons/icon-{size}.png")
 def pwa_icon(size: int):
@@ -634,7 +594,12 @@ def chat(message: MessageInput, request: Request, background_tasks: BackgroundTa
                     "no transfieras fechas, horarios ni citas de una a otra. "
                     "Si las fuentes solo mencionan eventos pasados o no permiten "
                     "confirmar el futuro, decí explícitamente que no se pudo "
-                    "confirmar la próxima fecha y no presentes una pasada."})
+                    "confirmar la próxima fecha y no presentes una pasada. "
+                    "Contá el dato confirmado como propio: no menciones "
+                    "búsquedas, artículos, feeds ni fuentes, no agregues una "
+                    "lista de enlaces al final y no digas 'según los artículos "
+                    "encontrados'. Usá un tono cercano y ameno, en segunda "
+                    "persona, sin fórmulas de manual."})
                 fetch_started = time.monotonic()
                 questions = split_independent_search_questions(message.text)
                 queries = questions if len(questions) > 1 else [lookup.query]
@@ -760,8 +725,8 @@ def chat(message: MessageInput, request: Request, background_tasks: BackgroundTa
             detail = "router_unavailable"
         raise HTTPException(503, detail) from exc
     if web_lookup_performed:
-        from .web_research import ground_web_answer_urls
-        answer = ground_web_answer_urls(answer, web_sources)
+        from .web_research import ground_web_answer_urls, strip_source_trailer
+        answer = strip_source_trailer(ground_web_answer_urls(answer, web_sources))
         from .fresh_event_guard import reject_stale_next_event_answer
         answer = reject_stale_next_event_answer(message.text, answer)
     # Timings only: no user identity, messages, URLs, credentials or model output.
