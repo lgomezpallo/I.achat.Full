@@ -71,6 +71,21 @@ La base (`~/Proyecto/Datos/IAchat/iachat.db`) y los respaldos (`/var/backups/iac
 
 Comprobado con el workflow de sólo lectura `.github/workflows/oracle-readonly-access.yml`: `DATA_DB=/home/ubuntu/Proyecto/Datos/IAchat/iachat.db`, `DATA_DB_PRESENT=yes`, `DATA_DB_MOUNT=/dev/sda1 ext4`, `DATA_ROOT_MOUNT=/dev/sda1 ext4`, `DATA_HOME_MOUNT=/dev/sda1 ext4`, `DATA_PATH_PRESENT=no`, `DISK_LAYOUT=sda 46.6G disk`, `ISCSI_SESSIONS=0`. No hace falta volver a buscarlo: `/data` no existe en la VM.
 
+## Proxy Caddy del sitio público
+
+El despliegue no toca Caddy. `https://ia-chat.duckdns.org` no abre si su bloque desaparece del `/etc/caddy/Caddyfile`: Caddy redirige el puerto 80 a HTTPS y corta el saludo TLS con `internal error` porque no tiene certificado para ese nombre.
+
+El bloque necesario (iachat escucha en `127.0.0.1:8001` según el unit):
+
+```caddyfile
+ia-chat.duckdns.org {
+    encode gzip
+    reverse_proxy 127.0.0.1:8001
+}
+```
+
+Después de editarlo: `sudo caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile` y `sudo systemctl reload caddy`. Caddy emite o reutiliza el certificado solo, por HTTP-01 en el puerto 80. Para comprobar: `curl -sI https://ia-chat.duckdns.org/` y `curl -s https://ia-chat.duckdns.org/health`.
+
 ## Advertencias
 
 - No poner credenciales en `git remote`, commits, tickets o mensajes de chat.
