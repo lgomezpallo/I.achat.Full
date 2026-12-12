@@ -1,7 +1,7 @@
 HTML = r"""<!doctype html>
 <html lang="es"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#10151e"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><meta name="apple-mobile-web-app-title" content="IAchat"><link rel="manifest" href="/manifest.webmanifest"><link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png"><link rel="apple-touch-icon" href="/icons/icon-192.png">
+<meta name="theme-color" content="#10151e"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><meta name="apple-mobile-web-app-title" content="IAchat"><link rel="manifest" href="/manifest.webmanifest"><link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png?v=0"><link rel="apple-touch-icon" href="/icons/icon-192.png?v=0">
 <title>IAchat</title><script>try{if(localStorage.getItem('iachat.theme')==='light')document.documentElement.dataset.theme='light'}catch(e){}</script>
 <style>
 :root{color-scheme:dark;--bg:#10151e;--panel:#181f2b;--edge:#303949;--txt:#f0f3fb;--muted:#aab6cb;--accent:#759bf7;--bubble:#304363;--btn:#222c3b;--btn2:#29374b;--btn3:#354d72;--item:#293447;--sheet:#1b2432;--avatar:#263851;--avatar-txt:#b6d1ff;--code:#273246;--pre:#1b2534;--link:#9dbbff;--sent:#d1ddf3;--danger:#ff9da7;--on-accent:#091326;--hl:#2b3d59;--toast:#243146}
@@ -796,20 +796,32 @@ document.getElementById('findInput').addEventListener('keydown',function(e){if(e
 init();if('serviceWorker' in navigator)navigator.serviceWorker.register('/sw.js');
 </script></body></html>"""
 
+# The icon is drawn, not a file: bump this number whenever its drawing changes.
+# Browsers, the service worker and installed apps key the image by URL, so a new
+# query string is the only reliable way to replace a cached icon.
+ICON_VERSION = "2"
+
+
+def icon_url(size: int) -> str:
+    return f"/icons/icon-{size}.png?v={ICON_VERSION}"
+
+
 MANIFEST = {
     "id": "/", "name": "IAchat", "short_name": "IAchat",
     "description": "Tu espacio privado de conversación",
     "start_url": "/", "scope": "/", "display": "standalone",
     "background_color": "#10151e", "theme_color": "#10151e",
     "icons": [
-        {"src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable"},
-        {"src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable"}
+        {"src": icon_url(192), "sizes": "192x192", "type": "image/png", "purpose": "any maskable"},
+        {"src": icon_url(512), "sizes": "512x512", "type": "image/png", "purpose": "any maskable"}
     ]
 }
-SERVICE_WORKER = """const CACHE='iachat-shell-v17';
-const ASSETS=['/','/manifest.webmanifest','/icons/icon-192.png','/icons/icon-512.png'];
+SERVICE_WORKER = """const CACHE='iachat-shell-v18';
+const ICONS=['/icons/icon-192.png?v=0','/icons/icon-512.png?v=0'];
+const ASSETS=['/','/manifest.webmanifest'];
 self.addEventListener('install',event=>{
- event.waitUntil(caches.open(CACHE).then(cache=>cache.addAll(ASSETS)).then(()=>self.skipWaiting()));
+ /* cache.addAll reuses the HTTP cache; the icons are refetched from the network. */
+ event.waitUntil(caches.open(CACHE).then(cache=>cache.addAll(ASSETS).then(()=>Promise.all(ICONS.map(url=>fetch(url,{cache:'reload'}).then(response=>response.ok?cache.put(url,response.clone()):null).catch(()=>null))))).then(()=>self.skipWaiting()));
 });
 self.addEventListener('activate',event=>{
  event.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(k=>k!==CACHE).map(k=>caches.delete(k)))).then(()=>self.clients.claim()));
@@ -822,7 +834,12 @@ self.addEventListener('fetch',event=>{
   event.respondWith(fetch(event.request).catch(()=>caches.match('/')));
   return;
  }
- if(ASSETS.includes(url.pathname)){
+ if(ASSETS.includes(url.pathname)||url.pathname.startsWith('/icons/icon-')){
   event.respondWith(caches.match(event.request).then(cached=>cached||fetch(event.request)));
  }
 });"""
+
+# One source for the asset version: the HTML shell, the manifest and the worker
+# must serve the same icon URLs.
+HTML = HTML.replace("/icons/icon-192.png?v=0", icon_url(192))
+SERVICE_WORKER = SERVICE_WORKER.replace("?v=0", f"?v={ICON_VERSION}")

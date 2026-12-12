@@ -301,12 +301,15 @@ def _pwa_icon(size: int) -> bytes:
 def pwa_icon(size: int):
     if size not in (192, 512):
         raise HTTPException(404, "icon_not_found")
+    # The URL carries the icon version, so the file may be reused for a day.
     return RawResponse(_pwa_icon(size), media_type="image/png",
                        headers={"Cache-Control": "public, max-age=86400"})
 
 @app.get("/manifest.webmanifest")
 def manifest():
-    return JSONResponse(MANIFEST, media_type="application/manifest+json")
+    # No long cache: a new manifest must reach installed apps soon.
+    return JSONResponse(MANIFEST, media_type="application/manifest+json",
+                        headers={"Cache-Control": "no-cache"})
 
 @app.get("/sw.js", response_class=PlainTextResponse)
 def service_worker():

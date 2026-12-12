@@ -137,11 +137,16 @@ def test_installable_pwa():
     info = manifest.json()
     assert info["display"] == "standalone"
     assert {i["sizes"] for i in info["icons"]} == {"192x192", "512x512"}
+    sources = {i["src"] for i in info["icons"]}
+    assert all("?v=" in source for source in sources)
     assert 'rel="manifest"' in client.get("/").text
     worker = client.get("/sw.js")
     assert worker.status_code == 200
     assert "cache.addAll" in worker.text
     assert "/api/" in worker.text
+    # The shell, the manifest and the worker must request the same versioned icons.
+    assert all(source in worker.text for source in sources)
+    assert "/icons/icon-192.png?v=" in client.get("/").text
 
 def test_pwa_icons_are_png():
     for size in (192, 512):
