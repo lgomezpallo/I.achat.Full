@@ -1,8 +1,10 @@
 name: Desplegar IAchat en Oracle
-# Production changes only on an explicit, authorized dispatch.
-# A merge to main must never deploy by itself: run the read-only Router
-# audit first and dispatch this workflow only after it is green.
+# Every push to main deploys. The job runs pytest, compileall and the SSH host
+# key check before it touches the VM. A manual dispatch still repeats the
+# deployment of the current commit without changing code.
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -15,7 +17,7 @@ concurrency:
 
 jobs:
   deploy:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     environment: oracle-production

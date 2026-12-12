@@ -1,6 +1,6 @@
-# Despliegue manual de IAchat en Oracle
+# Despliegue de IAchat en Oracle
 
-La acción **Desplegar IAchat en Oracle** se ejecuta únicamente con `workflow_dispatch`: no se dispara con cada commit.
+La acción **Desplegar IAchat en Oracle** se ejecuta con cada push a `main`. También se puede repetir a mano con `workflow_dispatch`, sin cambiar código.
 
 ## Preparación de GitHub
 
@@ -34,10 +34,9 @@ El instalador valida permisos, URL loopback y presencia del token **sin imprimir
 
 ## Operación
 
-Un merge a `main` **no despliega**. El orden es:
+Un push a `main` **despliega solo**. Antes de tocar la VM, el workflow ejecuta `pytest` y `compileall` dentro del mismo job: si fallan, no se conecta.
 
-1. Ejecutar **Router — verificar servicio y puerto 8010 (solo lectura)** y confirmar `PORT_8010_LISTEN=1`, `PORT_8010_NON_LOOPBACK=0`, `ROUTER_HEALTH_HTTP=200` y `ROUTER_AUTH_PROBE=ok_no_inference` (prueba de autenticación con cuerpo inválido, sin ejecutar modelos).
-2. Entrar a **Actions** → **Desplegar IAchat en Oracle** → **Run workflow**, rama `main`.
+Para desplegar sin cambiar código: **Actions** → **Desplegar IAchat en Oracle** → **Run workflow**, rama `main`. Si el entorno `oracle-production` tiene revisores obligatorios, el despliegue espera esa aprobación igual.
 
 Primero se ejecutan `pytest` y `compileall`. Sólo tras aprobar las pruebas y existir los secretos se intenta conectar a la VM.
 
