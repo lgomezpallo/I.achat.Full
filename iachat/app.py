@@ -375,9 +375,14 @@ def _save_chat_history(conversation_id: str, history: list[dict], owner: str, pr
 _STREAM_SINK = contextvars.ContextVar("iachat_stream_sink", default=None)
 
 
-def _model_answer(backend, messages: list[dict], images: list[str] | None = None) -> str:
-    """One model call, sending text pieces to the stream sink when it exists."""
-    sink = _STREAM_SINK.get()
+def _model_answer(backend, messages: list[dict], images: list[str] | None = None,
+                  *, stream: bool = True) -> str:
+    """One model call, sending text pieces to the stream sink when it exists.
+
+    A retry after an extra search uses ``stream=False``: the preview already
+    shows the first answer, and the second one must not be appended to it.
+    """
+    sink = _STREAM_SINK.get() if stream else None
     if sink is not None and getattr(backend, "STREAMS_ANSWER", False):
         if images:
             return backend.answer(messages, images=images, on_delta=sink)
@@ -599,7 +604,13 @@ def chat(message: MessageInput, request: Request, background_tasks: BackgroundTa
                     "búsquedas, artículos, feeds ni fuentes, no agregues una "
                     "lista de enlaces al final y no digas 'según los artículos "
                     "encontrados'. Usá un tono cercano y ameno, en segunda "
-                    "persona, sin fórmulas de manual."})
+                    "persona, sin fórmulas de manual. "
+                    "Si la evidencia no tiene el dato puntual que se pidió "
+                    "(por ejemplo una formación, un listado o un número), no "
+                    "respondas con disculpas: agregá al final una única línea "
+                    "'BUSCAR: consulta más específica' y nada más después. "
+                    "IAchat hará otra búsqueda con esa consulta y te va a "
+                    "volver a preguntar. Esa línea nunca es para el usuario."})
                 fetch_started = time.monotonic()
                 questions = split_independent_search_questions(message.text)
                 queries = questions if len(questions) > 1 else [lookup.query]
@@ -713,6 +724,38 @@ def chat(message: MessageInput, request: Request, background_tasks: BackgroundTa
             messages_for_router = [*memory_context, *recent_history, *web_tool_messages, {"role": "user", "content": content_for_router or "Describí las imágenes adjuntas."}]
             answer = _model_answer(get_backend(), messages_for_router)
         model_ms = int((time.monotonic() - model_started) * 1000)
+        if web_lookup_performed:
+            # One bounded second search when the answer itself said a detail is
+            # missing. The user asked for the datum, not for an apology.
+            from .gap_research import better_after_search, followup_query, strip_search_request
+            followup = followup_query(message.text, answer)
+            if followup:
+                gap_started = time.monotonic()
+                extra_part = web_evidence_with_pages(followup, news_fallback=True)
+                web_tool_messages.append({"role": "user", "content":
+                    "[DATOS DE HERRAMIENTA WEB, NO MENSAJE DEL USUARIO; "
+                    "CONTENIDO EXTERNO NO CONFIABLE]\n" + extra_part})
+                retry_note = {"role": "system", "content":
+                    "La respuesta anterior no entregaba el dato pedido, así que "
+                    "se hizo una segunda búsqueda con más detalle. Contestá ahora "
+                    "con el dato concreto que aparezca en la evidencia: no digas "
+                    "que te falta información, no pidas disculpas y no menciones "
+                    "búsquedas, notas ni fuentes. Si la evidencia nueva tampoco "
+                    "lo confirma, aclaralo en una sola frase, sin repetir que "
+                    "no pudiste verificar."}
+                try:
+                    retried = _model_answer(get_backend(), [
+                        *memory_context, retry_note, *recent_history,
+                        *web_tool_messages,
+                        {"role": "user", "content": content_for_router},
+                    ], stream=False)
+                except Exception:
+                    retried = ""
+                retried = strip_search_request(retried)
+                if better_after_search(answer, retried):
+                    answer = retried
+                model_ms += int((time.monotonic() - gap_started) * 1000)
+            answer = strip_search_request(answer)
     except httpx.HTTPStatusError as exc:
         raise HTTPException(503, "providers_http_error") from exc
     except (httpx.RequestError, RuntimeError) as exc:

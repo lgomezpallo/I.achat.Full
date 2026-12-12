@@ -1,0 +1,80 @@
+"""Detect when an answer admits a missing detail and asks for one more search.
+
+The model can reply with a line like ``BUSCAR: formación River Plate hoy`` when
+the evidence it received does not cover part of the question. IAchat reads that
+line, runs one extra bounded search and asks again, so the user sees the datum
+instead of an apology. A plain hedge ("no he podido verificar") is treated the
+same way: the answer said the data is missing, so the app searches before it
+keeps that answer.
+"""
+from __future__ import annotations
+
+import re
+
+# One marker per answer, deliberately narrow: the query is data, not prose.
+SEARCH_REQUEST = re.compile(r"(?im)^[ \t>*\-]*\[?BUSCAR:\s*([^\]\n]{1,300})\]?[ \t]*$")
+
+# Phrases that admit the requested detail is not in the answer. They describe
+# a missing fact, not a style, so a second search is always worthwhile.
+UNCERTAINTY = re.compile(
+    r"(?i)\b(?:"
+    r"no\s+(?:he\s+podido|pude|puedo|logr[eé]|consegu[ií])\s+"
+    r"(?:verificar|confirmar|comprobar|chequear|encontrar|dar\s+con)|"
+    r"no\s+tengo\s+(?:informaci[oó]n|datos|certeza|detalles|el\s+dato)|"
+    r"no\s+dispongo\s+de|"
+    r"no\s+encontr[eé]\s+(?:informaci[oó]n|datos|el\s+dato|detalles)|"
+    r"no\s+hay\s+(?:informaci[oó]n|datos)\s+(?:disponible|verificad|confirmad)|"
+    r"no\s+(?:est[aá]|queda)\s+(?:verificado|confirmado)|"
+    r"sin\s+(?:confirmar|verificar)|"
+    r"no\s+se\s+pudo\s+(?:confirmar|verificar)"
+    r")\b"
+)
+
+
+def requested_search(answer: str) -> str:
+    """The query the model asked for, or an empty string."""
+    if not isinstance(answer, str):
+        return ""
+    match = SEARCH_REQUEST.search(answer)
+    return " ".join(match.group(1).split()) if match else ""
+
+
+def strip_search_request(answer: str) -> str:
+    """Remove the tool line so the user never reads it."""
+    if not isinstance(answer, str):
+        return ""
+    if not SEARCH_REQUEST.search(answer):
+        return answer
+    cleaned = SEARCH_REQUEST.sub("", answer)
+    return re.sub(r"\n{3,}", "\n\n", cleaned).strip()
+
+
+def admits_missing_detail(answer: str) -> bool:
+    """True when the answer says the asked detail is not available."""
+    return bool(UNCERTAINTY.search(answer or ""))
+
+
+def uncertainty_hits(answer: str) -> int:
+    """How many separate hedges the answer contains; used to compare attempts."""
+    return len(UNCERTAINTY.findall(answer or ""))
+
+
+def followup_query(question: str, answer: str) -> str:
+    """The query for the extra search, or ``""`` when no search is needed.
+
+    An explicit request from the model wins. Otherwise a plain hedge re-searches
+    the user's own question, because the answer just said it lacks the data.
+    """
+    explicit = requested_search(answer)
+    if explicit:
+        return explicit[:300]
+    if admits_missing_detail(answer):
+        return " ".join((question or "").split())[:300]
+    return ""
+
+
+def better_after_search(previous: str, candidate: str) -> bool:
+    """Keep the retry only when it hedges less and still says something."""
+    if not isinstance(candidate, str) or len(candidate.strip()) < 40:
+        return False
+    return uncertainty_hits(candidate) < uncertainty_hits(previous)

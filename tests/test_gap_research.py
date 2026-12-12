@@ -1,0 +1,82 @@
+"""The app searches again when its own answer says a detail is missing."""
+from fastapi.testclient import TestClient
+
+from iachat import app as app_module
+from iachat import web_research
+from iachat.gap_research import (
+    admits_missing_detail,
+    better_after_search,
+    followup_query,
+    requested_search,
+    strip_search_request,
+)
+from iachat.store import ConversationStore
+
+
+def test_hedge_phrases_are_detected():
+    assert admits_missing_detail("No he podido verificar la formación de River.")
+    assert admits_missing_detail("No tengo información actualizada del partido.")
+    assert admits_missing_detail("El dato quedó sin confirmar.")
+    assert admits_missing_detail("No pude encontrar el listado.")
+    assert not admits_missing_detail("River juega a las 19 en La Plata.")
+
+
+def test_plain_answer_asks_for_no_extra_search():
+    assert followup_query("¿Cuándo juega River?", "River juega hoy a las 19.") == ""
+
+
+def test_hedged_answer_researches_the_user_question():
+    question = "Se sabe la formación de River para hoy?"
+    assert followup_query(question, "No pude confirmar la formación.") == question
+
+
+def test_model_requested_query_is_preferred_and_never_shown():
+    answer = "La final es hoy a las 19.\nBUSCAR: formación River Rosario Central final Clausura"
+    assert requested_search(answer) == "formación River Rosario Central final Clausura"
+    assert followup_query("¿Formación?", answer) == "formación River Rosario Central final Clausura"
+    cleaned = strip_search_request(answer)
+    assert "BUSCAR" not in cleaned
+    assert cleaned == "La final es hoy a las 19."
+
+
+def test_retry_is_kept_only_when_it_hedges_less():
+    hedged = "No he podido verificar la formación del equipo para hoy."
+    good = "River forma con Armani; Montiel, Martínez y Díaz atrás; la final es hoy a las 19."
+    assert better_after_search(hedged, good) is True
+    assert better_after_search(hedged, "No pude confirmar el once inicial de River.") is False
+    assert better_after_search(hedged, "Corto.") is False
+
+
+def _client(monkeypatch, answers, searches):
+    app_module.store = ConversationStore(":memory:")
+    monkeypatch.setattr(app_module, "_signed_user", lambda cookie: "admin")
+
+    class Backend:
+        def answer(self, messages):
+            return answers.pop(0) if answers else answers_default
+
+    answers_default = "Respuesta de prueba final con el dato pedido."
+    monkeypatch.setattr(app_module, "get_backend", lambda: Backend())
+    monkeypatch.setattr(
+        web_research, "web_evidence_with_pages",
+        lambda query, **kwargs: searches.append(query) or "EVIDENCIA_WEB",
+    )
+    return TestClient(app_module.app, base_url="https://testserver")
+
+
+def test_chat_searches_again_before_keeping_a_hedged_answer(monkeypatch):
+    searches = []
+    client = _client(monkeypatch, [
+        '{"action":"search","query":"formación River hoy"}',  # planner
+        "No he podido verificar la formación de River para hoy.",
+        "River forma con Armani; la final del Clausura es hoy a las 19 en La Plata.",
+    ], searches)
+    response = client.post("/api/chat", json={
+        "text": "Se sabe la formación de River para hoy?",
+    })
+    assert response.status_code == 200
+    question = "Se sabe la formación de River para hoy?"
+    assert searches == ["formación River hoy", question]
+    answer = response.json()["answer"]
+    assert "Armani" in answer
+    assert "No he podido" not in answer
