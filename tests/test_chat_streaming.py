@@ -76,6 +76,50 @@ def test_flag_on_with_a_plain_json_answer_falls_back(monkeypatch):
     assert pieces == []
 
 
+def test_one_object_stream_answer_is_used(monkeypatch):
+    body = 'data: {"ok": true, "text": "Hola"}\n\ndata: [DONE]\n\n'
+    monkeypatch.setattr(
+        backend.httpx, "post",
+        lambda url, **kwargs: _Response(body, "text/event-stream"),
+    )
+    monkeypatch.setenv("IACHAT_ROUTER_STREAM", "1")
+    pieces = []
+    answer = backend.RouterBackend("http://router:8010", token="t").answer(
+        [{"role": "user", "content": "Hola"}], on_delta=pieces.append
+    )
+    assert answer == "Hola"
+    assert pieces == []
+
+
+def test_broken_stream_asks_again_as_one_response(monkeypatch):
+    """A stream without pieces must not lose the turn: ask the same thing once."""
+    calls = []
+
+    class Plain:
+        status_code = 200
+        headers = {"content-type": "application/json"}
+        text = ""
+
+        def json(self):
+            return {"ok": True, "text": "Listo."}
+
+    def fake_post(url, **kwargs):
+        calls.append(kwargs.get("json") or {})
+        if len(calls) == 1:
+            return _Response('data: {"delta": ""}\n\n', "text/event-stream")
+        return Plain()
+
+    monkeypatch.setattr(backend.httpx, "post", fake_post)
+    monkeypatch.setenv("IACHAT_ROUTER_STREAM", "1")
+    answer = backend.RouterBackend("http://router:8010", token="t").answer(
+        [{"role": "user", "content": "Hola"}], on_delta=lambda piece: None
+    )
+    assert answer == "Listo."
+    assert len(calls) == 2
+    assert calls[0].get("stream") is True
+    assert "stream" not in calls[1]
+
+
 class _StreamingBackend:
     """Fake backend that sends pieces, like Router will when it supports them."""
 

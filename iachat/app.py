@@ -782,6 +782,8 @@ def chat(message: MessageInput, request: Request, background_tasks: BackgroundTa
             pass  # Preserve only safe upstream status codes for diagnosis.
         elif detail in ("router_transport_timeout", "router_transport_connect", "router_transport_protocol", "router_transport_other"):
             pass
+        elif re.fullmatch(r"router_failed_[a-z0-9_]{1,40}", detail):
+            pass  # Router's own error code, already reduced to a short enum.
         elif detail not in ("router_not_configured", "router_auth_rejected", "router_unavailable", "router_http_error", "router_invalid_response", "router_failed", "providers_not_configured", "providers_unavailable", "providers_failed", "vision_not_configured"):
             detail = "router_unavailable"
         raise HTTPException(503, detail) from exc

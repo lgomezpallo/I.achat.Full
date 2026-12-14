@@ -4,7 +4,8 @@
 #
 # No escribe nada, no reinicia servicios y no imprime credenciales: de
 # /etc/iachat/router.env solo muestra nombres de variables y si el token está
-# definido, nunca su valor.
+# definido, nunca su valor. Hace un único pedido de prueba a Router (consume
+# cuota mínima) para ver si puede responder y con qué proveedor.
 #
 # Uso: pegar el contenido completo en Run command (se ejecuta como root).
 # Salida: líneas CLAVE=valor, más un resumen final.
@@ -75,6 +76,54 @@ if [ -e "$envfile" ]; then
   fi
 else
   echo "IACHAT_ROUTER_ENV=absent"
+fi
+
+# --- Router: inventario y un pedido mínimo de prueba ------------------------
+router_env=""
+for candidate in /etc/iachat-router.env /etc/iachat/router.env; do
+  if [ -r "$candidate" ]; then router_env="$candidate"; break; fi
+done
+if [ -n "$router_env" ] && command -v curl >/dev/null 2>&1; then
+  token="$(sed -n 's/^[[:space:]]*\(export[[:space:]]\{1,\}\)\{0,1\}ROUTER_TOKEN=//p' "$router_env" | tail -n1 | sed 's/^["'"'"']//; s/["'"'"']$//')"
+  if [ -n "$token" ]; then
+    inventory="$(curl -fsS --max-time 8 -H "Authorization: Bearer $token" http://127.0.0.1:8010/diagnostics/inventory 2>/dev/null || true)"
+    if [ -n "$inventory" ]; then
+      echo "ROUTER_INVENTORY_HTTP=200"
+      printf '%s' "$inventory" | python3 -c '
+import json, sys
+data = json.load(sys.stdin)
+items = data.get("providers") if isinstance(data, dict) else data
+for item in items or []:
+    if not isinstance(item, dict):
+        continue
+    ident = item.get("id") or item.get("provider") or item.get("name") or "?"
+    models = item.get("models") or item.get("eligible_models") or []
+    print("ROUTER_PROVIDER=%s configured=%s models=%d" % (
+        ident, bool(item.get("configured")),
+        len(models) if isinstance(models, list) else 0))
+' 2>/dev/null || echo "ROUTER_INVENTORY=unreadable"
+    else
+      echo "ROUTER_INVENTORY=failed"
+    fi
+    # Un solo pedido: dice si Router puede responder y qué código devuelve.
+    # Nunca se imprime la respuesta ni el token, sólo el código de estado.
+    probe="$(curl -fsS --max-time 65 -H "Authorization: Bearer $token" \
+      -H 'content-type: application/json' \
+      -d '{"task":"Responde solo: ok","context":"","conversation":[],"required_capabilities":["chat"],"application_name":"iachat-diag"}' \
+      http://127.0.0.1:8010/route 2>/dev/null || true)"
+    if [ -n "$probe" ]; then
+      printf '%s' "$probe" | python3 -c '
+import json, sys
+data = json.load(sys.stdin)
+print("ROUTER_PROBE=ok=%s provider=%s model=%s chars=%d error=%s" % (
+    data.get("ok"), data.get("provider"), data.get("model"),
+    len(data.get("text") or ""), data.get("error")))
+' 2>/dev/null || echo "ROUTER_PROBE=unreadable"
+    else
+      echo "ROUTER_PROBE=no_response"
+    fi
+    unset token
+  fi
 fi
 
 # --- resumen ----------------------------------------------------------------

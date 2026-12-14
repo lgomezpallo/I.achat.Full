@@ -2,6 +2,7 @@ from __future__ import annotations
 import json
 import os
 import logging
+import re
 import time
 from collections.abc import Iterator
 
@@ -66,6 +67,19 @@ def _sse_payloads(body: str):
             continue
         if isinstance(payload, dict):
             yield payload
+
+
+def _router_failure_detail(result: dict) -> str:
+    """Name the failure so the screen can say what the Router could not do.
+
+    ``error`` is reduced to a short enum: it is a code, never provider text.
+    """
+    code = result.get("error")
+    if isinstance(code, str):
+        code = code.strip().lower()
+        if re.fullmatch(r"[a-z0-9_]{1,40}", code):
+            return "router_failed_" + code
+    return "router_failed"
 
 
 def _openai_stream_pieces(lines: Iterator[str]) -> Iterator[str]:
@@ -153,20 +167,35 @@ class RouterFirstBackend:
                 url, token, messages[-1]["content"], context, conversation, images, on_delta
             )
         except RuntimeError as exc:
-            if str(exc) != "router_failed":
+            if not str(exc).startswith("router_failed"):
                 raise
-            # Router answered with nothing. The fetched evidence is the largest
-            # part of a research turn, so ask once more without it: a smaller
-            # request still gives the user an answer from what the model knows.
+            # Router answered with nothing. Try the shapes that ask less of it
+            # before giving up, so one weak attempt is not an empty turn.
+            attempts = []
+            if on_delta is not None:
+                # An unreadable stream is not a broken Router: ask the same
+                # thing as one response before changing the content.
+                attempts.append(messages)
+            # The fetched evidence is the largest part of a research turn.
             lean = [item for item in messages
                     if not (item.get("content") or "").lstrip().startswith(
                         "[DATOS DE HERRAMIENTA WEB")]
-            if len(lean) == len(messages):
-                raise
-            context, conversation = self._split(lean)
-            answer, cut = self._first_pass(
-                url, token, lean[-1]["content"], context, conversation, images, None
-            )
+            if len(lean) != len(messages):
+                attempts.append(lean)
+            answer, cut = "", False
+            for attempt in attempts:
+                context, conversation = self._split(attempt)
+                try:
+                    answer, cut = self._first_pass(
+                        url, token, attempt[-1]["content"], context, conversation,
+                        images, None
+                    )
+                    break
+                except RuntimeError as retry_exc:
+                    if not str(retry_exc).startswith("router_failed"):
+                        raise
+            if not answer:
+                raise exc
         answer = self._complete(answer, url, token, context, conversation, cut)
 
         # The Router answers in one pass. Verify the answer delivers the datum
@@ -273,16 +302,20 @@ class RouterFirstBackend:
         if "text/event-stream" not in response.headers.get("content-type", "").lower():
             return None
         pieces: list[str] = []
+        final_text = ""
         cut = False
         for payload in _sse_payloads(response.text):
             delta = payload.get("delta")
             if isinstance(delta, str) and delta:
                 pieces.append(delta)
                 on_delta(delta)
+            elif isinstance(payload.get("text"), str) and payload["text"].strip():
+                # Some Routers send the whole answer as one event.
+                final_text = payload["text"]
             if payload.get("done") is True or payload.get("ok") is False:
                 cut = _router_reports_cut(payload)
                 break
-        answer = "".join(pieces).strip()
+        answer = "".join(pieces).strip() or final_text.strip()
         if not answer:
             raise RuntimeError("router_failed")
         return answer, cut
@@ -335,7 +368,7 @@ class RouterFirstBackend:
             raise RuntimeError("router_invalid_response") from exc
         answer = result.get("text")
         if not result.get("ok") or not isinstance(answer, str) or not answer.strip():
-            raise RuntimeError("router_failed")
+            raise RuntimeError(_router_failure_detail(result))
         return answer.strip(), _router_reports_cut(result)
 
     def _complete(self, answer: str, url: str, token: str, context: str,

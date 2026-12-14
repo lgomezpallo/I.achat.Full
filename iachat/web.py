@@ -385,6 +385,7 @@ async function submitFileMode(text){
 
 function providerFailureText(detail){
  var codes=['router_failed','providers_failed','providers_unavailable','router_unavailable','router_invalid_response'];
+ if(detail.indexOf('router_failed_')===0)return 'el Router no pudo usar un proveedor ('+detail.slice(13).replace(/_/g,' ')+')';
  if(codes.indexOf(detail)>=0||detail.indexOf('router_transport_')===0||detail.indexOf('router_http_')===0)return 'el proveedor de IA no respondió';
  return detail
 }

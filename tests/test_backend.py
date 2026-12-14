@@ -32,7 +32,20 @@ def test_router_backend_returns_text(monkeypatch):
     assert captured["json"]["conversation"][1] == {"role": "assistant", "content": "buenas"}
 
 def test_router_backend_propagates_router_failure(monkeypatch):
+    # The Router's own code travels with the failure, so the screen can name it.
     monkeypatch.setattr(module.httpx, "post", lambda *a, **k: FakeResponse({"ok": False, "error": "no_eligible_provider"}))
+    backend = RouterBackend("http://router:8010", token="test-token")
+    try:
+        backend.answer([{"role":"user","content":"hola"}])
+        assert False, "expected failure"
+    except RuntimeError as exc:
+        assert str(exc) == "router_failed_no_eligible_provider"
+
+
+def test_unknown_router_error_code_is_not_shown(monkeypatch):
+    monkeypatch.setattr(module.httpx, "post", lambda *a, **k: FakeResponse({
+        "ok": False, "error": "provider <secret> said: unauthorized key sk-123"
+    }))
     backend = RouterBackend("http://router:8010", token="test-token")
     try:
         backend.answer([{"role":"user","content":"hola"}])
