@@ -377,6 +377,10 @@ def _save_chat_history(conversation_id: str, history: list[dict], owner: str, pr
 # /api/chat request leaves it empty, so the usual single response is used.
 _STREAM_SINK = contextvars.ContextVar("iachat_stream_sink", default=None)
 
+# A turn must not keep the user waiting: extra searches stop after this many
+# seconds. The answer already written stays, and the next message starts fresh.
+EXTRA_SEARCH_BUDGET_S = 35.0
+
 
 def _model_answer(backend, messages: list[dict], images: list[str] | None = None,
                   *, stream: bool = True) -> str:
@@ -744,9 +748,10 @@ def chat(message: MessageInput, request: Request, background_tasks: BackgroundTa
                 MAX_EXTRA_SEARCHES, followup_query, more_useful,
                 strip_search_request, widen_query,
             )
+            extra_deadline = chat_started + EXTRA_SEARCH_BUDGET_S
             for attempt in range(1, MAX_EXTRA_SEARCHES + 1):
                 followup = followup_query(message.text, answer)
-                if not followup:
+                if not followup or time.monotonic() > extra_deadline:
                     break
                 # An extra search is now the turn's evidence, so sources and
                 # answer grounding apply to it like any other lookup.

@@ -3,6 +3,8 @@ import json
 import os
 import logging
 import time
+from collections.abc import Iterator
+
 import httpx
 
 from .answer_quality import (
@@ -64,6 +66,34 @@ def _sse_payloads(body: str):
             continue
         if isinstance(payload, dict):
             yield payload
+
+
+def _openai_stream_pieces(lines: Iterator[str]) -> Iterator[str]:
+    """Yield the text pieces of an OpenAI-style ``text/event-stream`` body."""
+    for line in lines:
+        if not isinstance(line, str):
+            continue
+        line = line.strip()
+        if not line.startswith("data:"):
+            continue
+        data = line[5:].strip()
+        if data == "[DONE]":
+            return
+        if not data:
+            continue
+        try:
+            payload = json.loads(data)
+        except ValueError:
+            continue
+        if not isinstance(payload, dict):
+            continue
+        choices = payload.get("choices")
+        if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
+            continue
+        delta = choices[0].get("delta")
+        piece = delta.get("content") if isinstance(delta, dict) else None
+        if isinstance(piece, str) and piece:
+            yield piece
 
 
 def _router_reports_cut(result: dict) -> bool:
@@ -374,9 +404,10 @@ class ProviderBackend:
             for name, env, _, defaults in cls.PROVIDERS
         )
 
-    # The integrated providers answer in one response; on_delta is accepted
-    # for a common call site and ignored.
-    STREAMS_ANSWER = False
+    # The first pass asks the provider for pieces (``stream: true``), so the
+    # user reads the answer while the model writes it instead of waiting for
+    # the whole response. Repairs and continuations still use one response.
+    STREAMS_ANSWER = True
 
     def answer(self, messages: list[dict[str, str]], images: list[str] | None = None,
                on_delta=None) -> str:
@@ -415,7 +446,7 @@ class ProviderBackend:
                 {"type": "text", "text": last["content"]},
                 *({"type": "image_url", "image_url": {"url": src}} for src in images),
             ]
-        answer = strip_control_tokens(self._dispatch(prepared, bool(images)))
+        answer = strip_control_tokens(self._dispatch(prepared, bool(images), on_delta=on_delta))
         if not answer:
             raise RuntimeError("providers_failed")
 
@@ -430,8 +461,15 @@ class ProviderBackend:
         return strip_control_tokens(refine(messages[-1]["content"], answer, ask,
                                            structured=wants_structured_output(messages)))
 
-    def _dispatch(self, prepared: list[dict], vision: bool = False) -> str:
-        """Send prepared messages through the allowlisted providers, in order."""
+    def _dispatch(self, prepared: list[dict], vision: bool = False,
+                  on_delta=None) -> str:
+        """Send prepared messages through the allowlisted providers, in order.
+
+        With ``on_delta`` the first pass is streamed piece by piece. A model
+        that answers with no piece is treated as a failed attempt and the next
+        eligible model is tried; the caller replaces the preview with the final
+        answer, so a retry never leaves partial text behind.
+        """
         temporary_failure = False
         attempted = False
         for name, env, base, defaults in self.PROVIDERS:
@@ -446,6 +484,45 @@ class ProviderBackend:
             attempted = True
             for model in models:
                 attempt_started = time.monotonic()
+                if on_delta is not None:
+                    try:
+                        with httpx.stream(
+                            "POST",
+                            base + "/chat/completions",
+                            headers={"Authorization": "Bearer " + key},
+                            json={"model": model, "messages": prepared, "stream": True},
+                            timeout=self.timeout_s,
+                        ) as streaming:
+                            logger.log(
+                                logging.INFO if streaming.status_code == 200 else logging.WARNING,
+                                "IACHAT_PROVIDER_DIAG provider=%s model=%s status=%s elapsed_ms=%d",
+                                name, model, streaming.status_code,
+                                int((time.monotonic() - attempt_started) * 1000),
+                            )
+                            if streaming.status_code in (401, 403):
+                                break
+                            if streaming.status_code >= 400:
+                                temporary_failure = True
+                                continue
+                            pieces: list[str] = []
+                            for piece in _openai_stream_pieces(streaming.iter_lines()):
+                                pieces.append(piece)
+                                on_delta(piece)
+                            answer = "".join(pieces).strip()
+                        if answer:
+                            return answer
+                        logger.warning(
+                            "IACHAT_PROVIDER_DIAG provider=%s model=%s status=empty_stream",
+                            name, model,
+                        )
+                    except (httpx.RequestError, ValueError) as exc:
+                        logger.warning(
+                            "IACHAT_PROVIDER_DIAG provider=%s model=%s status=exception_%s elapsed_ms=%d",
+                            name, model, type(exc).__name__,
+                            int((time.monotonic() - attempt_started) * 1000),
+                        )
+                    temporary_failure = True
+                    continue
                 try:
                     response = httpx.post(
                         base + "/chat/completions",

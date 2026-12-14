@@ -140,7 +140,9 @@ def followup_query(question: str, answer: str) -> str:
     return ""
 
 
-MAX_EXTRA_SEARCHES = 3
+# Each extra search costs one search plus one full answer. Two is enough to
+# recover a missing datum without making the user wait through a long chain.
+MAX_EXTRA_SEARCHES = 2
 
 
 def more_useful(candidate: str, current: str) -> bool:
