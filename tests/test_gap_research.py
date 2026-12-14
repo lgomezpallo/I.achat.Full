@@ -7,8 +7,10 @@ from iachat.gap_research import (
     admits_missing_detail,
     better_after_search,
     followup_query,
+    more_useful,
     requested_search,
     strip_search_request,
+    widen_query,
 )
 from iachat.store import ConversationStore
 
@@ -53,6 +55,26 @@ def test_retry_is_kept_only_when_it_hedges_less():
     assert better_after_search(hedged, good) is True
     assert better_after_search(hedged, "No pude confirmar el once inicial de River.") is False
     assert better_after_search(hedged, "Corto.") is False
+
+
+def test_a_longer_answer_with_the_same_caveat_still_counts_as_progress():
+    hedged = "No tengo información verificada sobre ese modelo; si querés, lo busco."
+    richer = (
+        "Los Earbuds 6 son inalámbricos, se emparejan desde la app del teléfono y "
+        "el estuche carga por USB-C. La duración típica ronda las 30 horas con el "
+        "estuche y el cuidado se reduce a limpiar la rejilla. No tengo el precio "
+        "local verificado."
+    )
+    assert more_useful(richer, hedged) is True
+    assert more_useful(hedged, hedged) is False
+    assert more_useful("No tengo información.", hedged) is False
+
+
+def test_each_extra_search_asks_for_more_than_the_one_before():
+    question = "Tengo los auriculares Xiaomi earbuds 6"
+    assert widen_query(question, 1) == question
+    assert "características" in widen_query(question, 2)
+    assert widen_query(question, 2) != widen_query(question, 3)
 
 
 def _client(monkeypatch, answers, searches):
@@ -104,3 +126,20 @@ def test_chat_searches_when_the_answer_admits_no_data_without_a_plan(monkeypatch
     assert response.status_code == 200
     assert searches == [question]
     assert "cancelación de ruido" in response.json()["answer"]
+
+
+def test_chat_keeps_searching_until_the_answer_says_something(monkeypatch):
+    """One failed retry is not the end: a second search with more detail runs."""
+    searches = []
+    question = "Tengo los auriculares Xiaomi earbuds 6"
+    client = _client(monkeypatch, [
+        "No tengo información verificada sobre ese modelo.",
+        "No pude confirmar los detalles del modelo.",
+        "Se emparejan desde la app, el estuche carga por USB-C y la batería ronda "
+        "las 30 horas con estuche. Limpiá la rejilla cada tanto.",
+    ], searches)
+    response = client.post("/api/chat", json={"text": question})
+    assert response.status_code == 200
+    assert searches == [question, widen_query(question, 2)]
+    answer = response.json()["answer"]
+    assert "USB-C" in answer and "No pude confirmar" not in answer

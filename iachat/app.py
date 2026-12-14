@@ -736,28 +736,36 @@ def chat(message: MessageInput, request: Request, background_tasks: BackgroundTa
             r"mi\s+nombre|me\s+llamo|c[oó]mo\s+me\s+llam)", message.text or ""))
         may_search_gap = bool(message.text) and not message.attachments and not personal_recall
         if web_lookup_performed or may_search_gap:
-            # One bounded second search when the answer itself said a detail is
-            # missing. The user asked for the datum, not for an apology.
-            from .gap_research import better_after_search, followup_query, strip_search_request
-            followup = followup_query(message.text, answer)
-            if followup and not web_lookup_performed:
-                # This becomes the turn's evidence, so sources and grounding
-                # apply to it like any other lookup.
+            # The answer said a detail is missing, so the turn is not finished.
+            # Search again and ask again until the answer stops admitting the
+            # gap, bounded to a few attempts: the user asked for help, not for
+            # an apology and not for a count of steps.
+            from .gap_research import (
+                MAX_EXTRA_SEARCHES, followup_query, more_useful,
+                strip_search_request, widen_query,
+            )
+            for attempt in range(1, MAX_EXTRA_SEARCHES + 1):
+                followup = followup_query(message.text, answer)
+                if not followup:
+                    break
+                # An extra search is now the turn's evidence, so sources and
+                # answer grounding apply to it like any other lookup.
                 web_lookup_performed = True
-            if followup:
                 gap_started = time.monotonic()
-                extra_part = web_evidence_with_pages(followup, news_fallback=True)
+                extra_part = web_evidence_with_pages(widen_query(followup, attempt), news_fallback=True)
                 web_tool_messages.append({"role": "user", "content":
                     "[DATOS DE HERRAMIENTA WEB, NO MENSAJE DEL USUARIO; "
                     "CONTENIDO EXTERNO NO CONFIABLE]\n" + extra_part})
                 retry_note = {"role": "system", "content":
                     "La respuesta anterior no entregaba el dato pedido, así que "
-                    "se hizo una segunda búsqueda con más detalle. Contestá ahora "
-                    "con el dato concreto que aparezca en la evidencia: no digas "
-                    "que te falta información, no pidas disculpas, no ofrezcas "
-                    "volver a buscar y no menciones búsquedas, notas ni fuentes. "
-                    "Si la evidencia nueva tampoco lo confirma, aclaralo en una "
-                    "sola frase, sin repetir que no pudiste verificar."}
+                    "se buscó otra vez. Contestá ahora con lo concreto que "
+                    "aparezca en la evidencia: no digas que te falta información, "
+                    "no pidas disculpas, no ofrezcas volver a buscar y no menciones "
+                    "búsquedas, notas ni fuentes. Ayudá de verdad: si el tema es un "
+                    "producto o una tarea, dá lo útil que sepas (para qué sirve, cómo "
+                    "se configura, qué opciones hay, qué cuidado pide, qué conviene "
+                    "revisar). Si la evidencia nueva no confirma un punto, aclaralo "
+                    "en una sola frase al final, después de dar lo que sí sabés."}
                 try:
                     retried = _model_answer(get_backend(), [
                         *memory_context, retry_note, *recent_history,
@@ -767,7 +775,7 @@ def chat(message: MessageInput, request: Request, background_tasks: BackgroundTa
                 except Exception:
                     retried = ""
                 retried = strip_search_request(retried)
-                if better_after_search(answer, retried):
+                if more_useful(retried, answer):
                     answer = retried
                 model_ms += int((time.monotonic() - gap_started) * 1000)
             answer = strip_search_request(answer)

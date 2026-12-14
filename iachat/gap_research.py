@@ -2,8 +2,8 @@
 
 The model can reply with a line like ``BUSCAR: formación River Plate hoy`` when
 the evidence it received does not cover part of the question. IAchat reads that
-line, runs one extra bounded search and asks again, so the user sees the datum
-instead of an apology. A plain hedge ("no he podido verificar") is treated the
+line, runs bounded extra searches and asks again, so the user sees the datum
+instead of an apology. Searching continues while the answer admits the gap. A plain hedge ("no he podido verificar") is treated the
 same way: the answer said the data is missing, so the app searches before it
 keeps that answer. The same applies to an answer that only offers to look it up
 ("decime y lo busco"): the offer is not the datum.
@@ -77,6 +77,40 @@ def followup_query(question: str, answer: str) -> str:
     if admits_missing_detail(answer):
         return " ".join((question or "").split())[:300]
     return ""
+
+
+MAX_EXTRA_SEARCHES = 3
+
+
+def more_useful(candidate: str, current: str) -> bool:
+    """Keep a retry when it hedges less, or hedges the same and says more.
+
+    A retry that adds real content without adding excuses is progress even if
+    it keeps one short caveat, so length breaks the tie.
+    """
+    if not isinstance(candidate, str):
+        return False
+    text = candidate.strip()
+    if len(text) < 40:
+        return False
+    candidate_hits = uncertainty_hits(text)
+    current_hits = uncertainty_hits(current)
+    if candidate_hits < current_hits:
+        return True
+    return candidate_hits == current_hits and len(text) > len((current or "").strip()) + 120
+
+
+def widen_query(question: str, attempt: int) -> str:
+    """The query for the n-th extra search: the user's words, then more detail.
+
+    Repeating the same query cannot fix the same gap, so each extra attempt asks
+    for the parts a person expects next: specs, then setup and care.
+    """
+    base = " ".join((question or "").split())[:200]
+    if attempt <= 1 or not base:
+        return base[:300]
+    extra = "características especificaciones" if attempt == 2 else "manual instrucciones cuidado"
+    return f"{base} {extra}"[:300]
 
 
 def better_after_search(previous: str, candidate: str) -> bool:
