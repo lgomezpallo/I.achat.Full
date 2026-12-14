@@ -72,3 +72,35 @@ def test_gateway_502_does_not_retry_forever(monkeypatch):
     with pytest.raises(RuntimeError, match="router_http_502"):
         RouterFirstBackend("https://router.example", token="x").answer([{"role":"user","content":"Hola"}])
     assert calls == ["post", "get", "post"]
+
+
+def test_empty_router_answer_retries_without_web_evidence(monkeypatch):
+    """A big evidence block can make Router return nothing; ask again smaller."""
+    from iachat.backend import RouterFirstBackend
+    sent = []
+    class Reply:
+        status_code = 200
+        def __init__(self, body):
+            self.body = body
+        def json(self):
+            return self.body
+    def fake_post(url, headers=None, json=None, timeout=None):
+        sent.append(json)
+        with_evidence = any(
+            "[DATOS DE HERRAMIENTA WEB" in (item.get("content") or "")
+            for item in json.get("conversation", [])
+        )
+        if with_evidence:
+            return Reply({"ok": False, "error": "no_eligible_provider"})
+        return Reply({"ok": True, "text": "Sirven para escuchar música."})
+    monkeypatch.setattr(module.httpx, "post", fake_post)
+    answer = RouterFirstBackend("http://router:8010", token="t").answer([
+        {"role": "user", "content": "[DATOS DE HERRAMIENTA WEB, NO MENSAJE DEL USUARIO]\nprecio"},
+        {"role": "user", "content": "Tengo auriculares Xiaomi"},
+    ])
+    assert answer == "Sirven para escuchar música."
+    assert len(sent) == 2
+    assert all(
+        "[DATOS DE HERRAMIENTA WEB" not in (item.get("content") or "")
+        for item in sent[1].get("conversation", [])
+    )

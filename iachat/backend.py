@@ -147,6 +147,45 @@ class RouterFirstBackend:
         token = (self.token if self.token is not None else os.getenv("ROUTER_TOKEN", "")).strip()
         if not url or not token:
             raise RuntimeError("router_not_configured")
+        context, conversation = self._split(messages)
+        try:
+            answer, cut = self._first_pass(
+                url, token, messages[-1]["content"], context, conversation, images, on_delta
+            )
+        except RuntimeError as exc:
+            if str(exc) != "router_failed":
+                raise
+            # Router answered with nothing. The fetched evidence is the largest
+            # part of a research turn, so ask once more without it: a smaller
+            # request still gives the user an answer from what the model knows.
+            lean = [item for item in messages
+                    if not (item.get("content") or "").lstrip().startswith(
+                        "[DATOS DE HERRAMIENTA WEB")]
+            if len(lean) == len(messages):
+                raise
+            context, conversation = self._split(lean)
+            answer, cut = self._first_pass(
+                url, token, lean[-1]["content"], context, conversation, images, None
+            )
+        answer = self._complete(answer, url, token, context, conversation, cut)
+
+        # The Router answers in one pass. Verify the answer delivers the datum
+        # the question asked for and ask for one directed repair when it does
+        # not, instead of showing an answer that never reaches the point.
+        def ask(instruction: str, head: str = answer) -> str:
+            return self._route(
+                url, token, instruction, context,
+                [*conversation,
+                 {"role": "assistant", "content": head},
+                 {"role": "user", "content": instruction}],
+                None,
+            )[0]
+
+        return refine(messages[-1]["content"], answer, ask,
+                      structured=wants_structured_output(messages))
+
+    def _split(self, messages: list[dict[str, str]]) -> tuple[str, list[dict[str, str]]]:
+        """Router's two inputs: trusted system context and the conversation."""
         # Keep the user-facing language stable even when Router changes models.
         # This is guidance, not a guarantee: end-to-end tests still need to verify output.
         language_guidance = (
@@ -165,44 +204,29 @@ class RouterFirstBackend:
             for item in messages[:-1]
             if item.get("role") in ("user", "assistant") and item.get("content")
         ]
+        return context, conversation
+
+    def _first_pass(self, url: str, token: str, task: str, context: str,
+                    conversation: list[dict[str, str]], images: list[str] | None,
+                    on_delta) -> tuple[str, bool]:
+        """Ask once, in pieces when enabled, and retry a template-only answer."""
         streamed = None
         if on_delta is not None:
-            streamed = self._stream(
-                url, token, messages[-1]["content"], context, conversation, images, on_delta
-            )
+            streamed = self._stream(url, token, task, context, conversation, images, on_delta)
         if streamed is not None:
             answer, cut = streamed
         else:
-            answer, cut = self._route(
-                url, token, messages[-1]["content"], context, conversation, images
-            )
+            answer, cut = self._route(url, token, task, context, conversation, images)
         answer = strip_control_tokens(answer)
         if not answer:
             # Un proveedor puede devolver sólo el prefijo de la plantilla
             # ("<|start|>assistant"). Pedir una vez más es preferible a mostrar
             # ese artefacto como contestación.
-            answer, cut = self._route(
-                url, token, messages[-1]["content"], context, conversation, images
-            )
+            answer, cut = self._route(url, token, task, context, conversation, images)
             answer = strip_control_tokens(answer)
         if not answer:
             raise RuntimeError("router_failed")
-        answer = self._complete(answer, url, token, context, conversation, cut)
-
-        # The Router answers in one pass. Verify the answer delivers the datum
-        # the question asked for and ask for one directed repair when it does
-        # not, instead of showing an answer that never reaches the point.
-        def ask(instruction: str, head: str = answer) -> str:
-            return self._route(
-                url, token, instruction, context,
-                [*conversation,
-                 {"role": "assistant", "content": head},
-                 {"role": "user", "content": instruction}],
-                None,
-            )[0]
-
-        return refine(messages[-1]["content"], answer, ask,
-                      structured=wants_structured_output(messages))
+        return answer, cut
 
     def _stream(self, url: str, token: str, task: str, context: str,
                 conversation: list[dict[str, str]], images: list[str] | None,
