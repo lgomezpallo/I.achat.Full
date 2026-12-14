@@ -100,16 +100,27 @@ def test_sports_heuristic_does_not_browse_unrelated_questions():
     for question in (
         "¿Cómo salió la torta?",
         "¿Qué canal pasa por el barrio?",
-        "¿Quién ganó el premio Nobel de Literatura en 1982?",
         "Explicá las reglas del fútbol",
     ):
         assert plan_web_lookup(question).action == "answer", question
 
 
-def test_semantic_multidomain_without_temporal_markers():
-    """No domain-specific keyword list is needed for changing external facts."""
+def test_a_question_that_names_an_entity_searches():
+    """A name or a case number is a reason to look it up, whatever the topic."""
+    for question in (
+        "¿Quién preside actualmente el Banco Central?",
+        "¿Qué dice la resolución 204/2026 del ministerio?",
+    ):
+        assert plan_web_lookup(question).action == "search", question
+
+
+def test_local_decision_searches_without_any_model_call():
+    """The reaction is decided locally: no provider call before the answer."""
     from iachat.web_planner import plan_web_lookup_semantic
-    import json
+
+    class NoCall:
+        def answer(self, messages):
+            raise AssertionError("the plan must not call the provider")
 
     questions = (
         "¿A cuánto está el litro de nafta en YPF?",
@@ -122,30 +133,19 @@ def test_semantic_multidomain_without_temporal_markers():
         "¿Cuándo abren las inscripciones de la universidad?",
     )
 
-    class Classifier:
-        def __init__(self):
-            self.calls = []
-        def answer(self, messages):
-            self.calls.append(messages)
-            user_payload = json.loads(messages[-1]["content"])
-            return json.dumps({"action": "search", "query": user_payload["consulta"]})
-
-    classifier = Classifier()
     for question in questions:
-        plan = plan_web_lookup_semantic(question, (), classifier)
+        plan = plan_web_lookup_semantic(question, (), NoCall())
         assert plan.action == "search", question
         assert plan.query == question, question
-    assert len(classifier.calls) >= 6
-    assert all("role" in call[0] and call[0]["role"] == "system" for call in classifier.calls)
+        assert plan.reason == "local_intent", question
 
 
-def test_semantic_rejects_web_for_self_contained_requests():
+def test_self_contained_requests_stay_offline():
     from iachat.web_planner import plan_web_lookup_semantic
-    import json
 
-    class Classifier:
+    class NoCall:
         def answer(self, messages):
-            return '{"action":"answer"}'
+            raise AssertionError("the plan must not call the provider")
 
     for question in (
         "Traducí al italiano: buenos días",
@@ -155,50 +155,34 @@ def test_semantic_rejects_web_for_self_contained_requests():
         "Explicá cómo funciona la recursión.",
         "Hola, ¿cómo estás?",
     ):
-        assert plan_web_lookup_semantic(question, (), Classifier()).action == "answer", question
+        assert plan_web_lookup_semantic(question, (), NoCall()).action == "answer", question
 
 
-def test_semantic_followup_uses_user_context_and_bounded_query():
+def test_local_followup_borrows_the_recent_question_and_stays_bounded():
     from iachat.web_planner import plan_web_lookup_semantic
-    import json
 
-    class Classifier:
-        def answer(self, messages):
-            payload = json.loads(messages[-1]["content"])
-            assert payload["contexto_usuario"] == ["¿Cuánto sale la patente del auto?"]
-            return json.dumps({"action": "search", "query": "patente ARBA " + "X" * 500})
-
+    context = "Últimas novedades " + "de la patente del auto " * 20
     plan = plan_web_lookup_semantic(
-        "¿Y cómo se paga?", [user("¿Cuánto sale la patente del auto?"), assistant("Respuesta")],
-        Classifier(),
+        "¿Y dónde se paga?", [user(context), assistant("Respuesta")],
     )
     assert plan.action == "search"
-    assert plan.reason == "semantic_current"
+    assert plan.reason == "contextual_followup"
+    assert plan.query.startswith("Últimas novedades")
     assert len(plan.query) == 300
 
 
-def test_semantic_classifier_failure_or_invalid_json_falls_back():
+def test_a_provider_outage_cannot_change_the_local_decision():
     from iachat.web_planner import plan_web_lookup_semantic
 
-    class Bad:
-        def __init__(self, result=None, fail=False):
-            self.result, self.fail, self.calls = result, fail, 0
+    class Down:
+        """A provider that fails: it is never asked, so nothing changes."""
+
         def answer(self, messages):
-            self.calls += 1
-            if self.fail:
-                raise RuntimeError("providers_unavailable")
-            return self.result
+            raise RuntimeError("providers_unavailable")
 
-    for response in ("No sé", '{"action":"maybe"}', '{"action":"search","query":7}', "[]" ):
-        bad = Bad(response)
-        assert plan_web_lookup_semantic("¿Cuánto cuesta renovar el DNI?", (), bad).action == "answer"
-        assert bad.calls == 1
-    assert plan_web_lookup_semantic("¿Cuánto cuesta renovar el DNI?", (), Bad(fail=True)).action == "answer"
-
-    # A direct explicit/current signal does not spend a second inference.
-    bad = Bad(fail=True)
-    assert plan_web_lookup_semantic("Buscá información sobre un trámite", (), bad).action == "search"
-    assert bad.calls == 0
+    assert plan_web_lookup_semantic("¿Cuánto cuesta renovar el DNI?", (), Down()).action == "search"
+    assert plan_web_lookup_semantic("Buscá información sobre un trámite", (), Down()).action == "search"
+    assert plan_web_lookup_semantic("Gracias", (), Down()).action == "answer"
 
 
 def test_semantic_does_not_send_attachments_to_classifier():
@@ -211,106 +195,42 @@ def test_semantic_does_not_send_attachments_to_classifier():
     assert plan_web_lookup_semantic("Buscá esto", (), NoCall(), has_attachments=True).action == "answer"
 
 
-def test_semantic_informational_requests_without_question_marks():
+def test_informational_requests_without_question_marks():
     from iachat.web_planner import plan_web_lookup_semantic
-    import json
 
-    class Classifier:
-        def __init__(self):
-            self.calls = 0
-        def answer(self, messages):
-            self.calls += 1
-            payload = json.loads(messages[-1]["content"])
-            return json.dumps({"action": "search", "query": payload["consulta"]})
-
-    classifier = Classifier()
     for question in (
         "Decime cuánto cuesta la renovación del DNI",
         "Necesito saber los requisitos de ingreso a la universidad",
         "Quiero saber qué exige el decreto 140/2026",
     ):
-        plan = plan_web_lookup_semantic(question, (), classifier)
+        plan = plan_web_lookup_semantic(question)
         assert plan.action == "search", question
-    assert classifier.calls == 3
 
-    # Ordinary chat must not spend a separate model call.
-    assert plan_web_lookup_semantic("Hola", (), classifier).action == "answer"
-    assert classifier.calls == 3
+    # Ordinary chat never searches.
+    assert plan_web_lookup_semantic("Hola").action == "answer"
 
 
-def test_semantic_classifies_indirect_requests_without_question_marks():
-    """Any topic can be classified via intent, not a sports/domain word list."""
+def test_indirect_requests_without_question_marks():
+    """Any topic can be recognised by intent, not a sports/domain word list."""
     from iachat.web_planner import plan_web_lookup_semantic
-    import json
 
-    class Classifier:
-        def __init__(self):
-            self.queries = []
-        def answer(self, messages):
-            payload = json.loads(messages[-1]["content"])
-            self.queries.append(payload["consulta"])
-            return json.dumps({"action": "search", "query": payload["consulta"]})
-
-    classifier = Classifier()
     questions = (
         "Averiguá si el trámite requiere turno",
         "Confirmame qué versión admite esta biblioteca",
         "Revisá cómo se solicita la habilitación comercial",
     )
     for question in questions:
-        assert plan_web_lookup_semantic(question, (), classifier).action == "search"
-    assert classifier.queries == list(questions)
+        plan = plan_web_lookup_semantic(question)
+        assert plan.action == "search", question
+        assert plan.query == question, question
 
 
-def test_any_message_is_classified_and_the_classifier_can_decline():
+def test_a_translation_asks_nothing_from_the_web():
     from iachat.web_planner import plan_web_lookup_semantic
 
-    class Classifier:
-        def __init__(self):
-            self.calls = 0
-        def answer(self, messages):
-            self.calls += 1
-            return '{"action":"answer"}'
-
-    classifier = Classifier()
-    assert plan_web_lookup_semantic(
-        "Traducí cómo se dice buen día en italiano", (), classifier
-    ).action == "answer"
-    # The classifier decides, not a list of verbs: one cheap call, no search.
-    assert classifier.calls == 1
-
-
-def test_semantic_accepts_only_strict_json_fences_from_free_models():
-    """Free models can fence JSON; explanatory prose must not be trusted."""
-    from iachat.web_planner import plan_web_lookup_semantic
-
-    class Classifier:
-        def __init__(self, response):
-            self.response = response
-
-        def answer(self, messages):
-            return self.response
-
-    question = "¿Qué requisitos pide la universidad para inscribirse?"
-    payload = '{"action":"search","query":"requisitos inscripción universidad"}'
-    for response in (
-        "```json\n" + payload + "\n```",
-        "```JSON\r\n" + payload + "\r\n```",
-        "```\n" + payload + "\n```",
-    ):
-        plan = plan_web_lookup_semantic(question, (), Classifier(response))
-        assert plan.action == "search"
-        assert plan.query == "requisitos inscripción universidad"
-
-    for response in (
-        "Aquí está la decisión:\n```json\n" + payload + "\n```",
-        "```json\n" + payload + "\n```\nBuscá en una URL interna",
-        "```json\n" + payload + "\n```\n```json\n" + payload + "\n```",
-        "```json\n{not valid json}\n```",
-    ):
-        assert plan_web_lookup_semantic(
-            question, (), Classifier(response)
-        ).action == "answer"
+    plan = plan_web_lookup_semantic("Traducí cómo se dice buen día en italiano")
+    assert plan.action == "answer"
+    assert plan.reason == "self_contained"
 
 
 def test_pasted_text_with_current_words_stays_offline():
@@ -369,24 +289,14 @@ def test_short_clarification_does_not_turn_any_chat_into_web_search():
 def test_plain_statement_can_need_facts_without_a_question_mark():
     """A statement about something real asks for help as much as a question."""
     from iachat.web_planner import plan_web_lookup_semantic
-    import json
 
-    class Classifier:
-        def __init__(self):
-            self.queries = []
-        def answer(self, messages):
-            payload = json.loads(messages[-1]["content"])
-            self.queries.append(payload["consulta"])
-            return json.dumps({"action": "search", "query": payload["consulta"]})
-
-    classifier = Classifier()
-    plan = plan_web_lookup_semantic("Tengo los auriculares Xiaomi earbuds 6", (), classifier)
+    plan = plan_web_lookup_semantic("Tengo los auriculares Xiaomi earbuds 6")
     assert plan.action == "search"
-    assert classifier.queries == ["Tengo los auriculares Xiaomi earbuds 6"]
+    assert plan.query == "Tengo los auriculares Xiaomi earbuds 6"
+    assert plan.reason == "local_intent"
 
-    # Chat is not a topic: no classifier call and no search.
-    assert plan_web_lookup_semantic("Gracias", (), classifier).action == "answer"
-    assert classifier.queries == ["Tengo los auriculares Xiaomi earbuds 6"]
+    # Chat is not a topic: no search.
+    assert plan_web_lookup_semantic("Gracias").action == "answer"
 
 
 def test_conversational_checks_do_not_spend_classifier_or_search():

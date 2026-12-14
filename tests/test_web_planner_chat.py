@@ -77,8 +77,6 @@ def test_short_clarification_triggers_real_chat_web_path(monkeypatch):
 
     class ClarifyingBackend:
         def answer(self, prompt):
-            if prompt[0]["role"] == "system" and "clasificador" in prompt[0]["content"].lower():
-                return '{"action":"search","query":"River Plate próximo partido"}'
             messages.append(prompt)
             return ("¿A qué entidad te referís?" if len(messages) == 1
                     else "Respuesta de prueba")
@@ -91,10 +89,9 @@ def test_short_clarification_triggers_real_chat_web_path(monkeypatch):
     })
     assert second.status_code == 200
     assert len(searches) == 2
-    # Semantic planning may condense the follow-up into an equivalent search query.
-    # Do not require the literal chat wording: that would penalize better queries.
+    # The follow-up borrows the recent user question and adds the entity.
+    assert "¿Cuándo juega River?" in searches[1]
     assert "River Plate" in searches[1]
-    assert "próximo partido" in searches[1]
     assert any("EVIDENCIA_WEB" in m["content"] for m in messages[-1])
 
 
@@ -216,23 +213,19 @@ def test_two_topics_show_both_sources_and_keep_all_ten_on_reload(monkeypatch):
     assert restored.json()["history"][-1]["web_sources"] == data["web_sources"]
 
 
-def test_semantic_web_rewrite_with_zero_sources_retries_original(monkeypatch):
+def test_current_question_searches_with_the_users_own_words(monkeypatch):
     messages, searches = [], []
     client = _client(monkeypatch, messages, searches)
 
-    class Rewriter:
+    class Backend:
         def answer(self, prompt):
-            if prompt[0]["role"] == "system" and "clasificador" in prompt[0]["content"].lower():
-                return '{"action":"search","query":"novedades institucionales ambiguas"}'
             messages.append(prompt)
             return "Respuesta de prueba con fuente"
 
-    monkeypatch.setattr(app_module, "get_backend", lambda: Rewriter())
+    monkeypatch.setattr(app_module, "get_backend", lambda: Backend())
 
     def evidence(query, **kwargs):
         searches.append(query)
-        if query == "novedades institucionales ambiguas":
-            return "No hubo resultados disponibles."
         return ('Datos EXTERNOS NO CONFIABLES en JSON:\n'
                 '[{"title":"Noticia","url":"https://example.com/anses",'
                 '"rss_snippet_unverified":"Nota de prueba"}]')
@@ -241,5 +234,5 @@ def test_semantic_web_rewrite_with_zero_sources_retries_original(monkeypatch):
     question = "¿Cuáles son las novedades de ANSES de esta semana?"
     response = client.post("/api/chat", json={"text": question})
     assert response.status_code == 200
-    assert searches == ["novedades institucionales ambiguas", question]
+    assert searches == [question]
     assert response.json()["web_sources"][0]["url"] == "https://example.com/anses"

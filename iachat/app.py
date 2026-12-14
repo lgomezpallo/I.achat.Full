@@ -586,7 +586,8 @@ def chat(message: MessageInput, request: Request, background_tasks: BackgroundTa
             from .web_planner import plan_web_lookup_semantic, split_independent_search_questions
             from .web_research import web_evidence_with_pages, extracted_source_links
             plan_started = time.monotonic()
-            lookup = plan_web_lookup_semantic(message.text, history, get_backend())
+            # The reaction is decided here, before any provider call.
+            lookup = plan_web_lookup_semantic(message.text, history)
             web_plan_ms = int((time.monotonic() - plan_started) * 1000)
             if lookup.action == "search":
                 web_lookup_performed = True
@@ -624,22 +625,11 @@ def chat(message: MessageInput, request: Request, background_tasks: BackgroundTa
                 evidence_parts = []
                 source_groups = []
                 for query in queries[:2]:
-                    part = (web_evidence_with_pages(query, news_fallback=True)
-                            if lookup.reason == "semantic_current"
-                            else web_evidence_with_pages(query))
+                    # The local plan already carries the user's own words, so
+                    # there is no rewrite to fall back from.
+                    part = web_evidence_with_pages(query)
                     links = extracted_source_links(part)
                     evidence_query = query
-                    # Free-model rewrites can over-narrow current-event queries.
-                    # Retry the original question only if no links were found.
-                    if (not links and "no hubo resultados disponibles" in part.casefold()
-                            and len(questions) == 1
-                            and lookup.reason == "semantic_current"
-                            and query.strip().casefold() != message.text.strip().casefold()):
-                        original = web_evidence_with_pages(message.text, news_fallback=True)
-                        original_links = extracted_source_links(original)
-                        if original_links:
-                            part, links = original, original_links
-                            evidence_query = message.text
                     evidence_parts.append(f"[EVIDENCIA PARA PREGUNTA {len(evidence_parts) + 1}: {evidence_query[:300]}]\n{part}")
                     source_groups.append(links)
                 # The UI shows only the first three sources. Interleave the

@@ -121,7 +121,6 @@ def _client(monkeypatch, answers, searches):
 def test_chat_searches_again_before_keeping_a_hedged_answer(monkeypatch):
     searches = []
     client = _client(monkeypatch, [
-        '{"action":"search","query":"formación River hoy"}',  # planner
         "No he podido verificar la formación de River para hoy.",
         "River forma con Armani; la final del Clausura es hoy a las 19 en La Plata.",
     ], searches)
@@ -130,7 +129,9 @@ def test_chat_searches_again_before_keeping_a_hedged_answer(monkeypatch):
     })
     assert response.status_code == 200
     question = "Se sabe la formación de River para hoy?"
-    assert searches == ["formación River hoy", question]
+    # The plan searches with the user's own words, and the answer's own hedge
+    # triggers one more search with the same query.
+    assert searches == [question, question]
     answer = response.json()["answer"]
     assert "Armani" in answer
     assert "No he podido" not in answer
@@ -141,7 +142,6 @@ def test_chat_searches_when_the_answer_admits_no_data_without_a_plan(monkeypatch
     searches = []
     question = "Tengo los auriculares Xiaomi earbuds 6"
     client = _client(monkeypatch, [
-        '{"action":"answer"}',  # planner: the statement needs no search yet
         "No tengo información verificada sobre ese modelo en mi base de datos; "
         "si querés, te la busco.",
         "Los Xiaomi Earbuds 6 son inalámbricos, con cancelación de ruido y hasta "
@@ -149,7 +149,8 @@ def test_chat_searches_when_the_answer_admits_no_data_without_a_plan(monkeypatch
     ], searches)
     response = client.post("/api/chat", json={"text": question})
     assert response.status_code == 200
-    assert searches == [question]
+    # The local plan searches first; the hedged answer then searches again.
+    assert searches == [question, question]
     assert "cancelación de ruido" in response.json()["answer"]
 
 
@@ -158,13 +159,13 @@ def test_chat_does_not_keep_an_answer_that_only_says_it_depends(monkeypatch):
     searches = []
     question = "Tengo los auriculares Xiaomi earbuds 6"
     client = _client(monkeypatch, [
-        '{"action":"answer"}',  # planner: this statement needs no search yet
         "Depende del modelo que tengas.",
         "Se emparejan desde la app, el estuche carga por USB-C y dan unas 30 horas.",
     ], searches)
     response = client.post("/api/chat", json={"text": question})
     assert response.status_code == 200
-    assert searches == [question]
+    # One search for the plan, one more for the answer that only said "depende".
+    assert searches == [question, question]
     assert "USB-C" in response.json()["answer"]
 
 
@@ -173,7 +174,6 @@ def test_chat_keeps_searching_until_the_answer_says_something(monkeypatch):
     searches = []
     question = "Tengo los auriculares Xiaomi earbuds 6"
     client = _client(monkeypatch, [
-        '{"action":"answer"}',  # planner
         "No tengo información verificada sobre ese modelo.",
         "No pude confirmar los detalles del modelo.",
         "Se emparejan desde la app, el estuche carga por USB-C y la batería ronda "
@@ -181,6 +181,6 @@ def test_chat_keeps_searching_until_the_answer_says_something(monkeypatch):
     ], searches)
     response = client.post("/api/chat", json={"text": question})
     assert response.status_code == 200
-    assert searches == [question, widen_query(question, 2)]
+    assert searches == [question, question, widen_query(question, 2)]
     answer = response.json()["answer"]
     assert "USB-C" in answer and "No pude confirmar" not in answer

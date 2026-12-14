@@ -340,20 +340,14 @@ def test_research_does_not_invent_missing_publication_date(monkeypatch):
     assert "rss_published_at_utc" not in data[0]
 
 
-def test_chat_semantic_multidomain_search_precedes_answer(monkeypatch):
-    """A current non-sports, non-keyword question must consult web before answer."""
+def test_chat_named_entity_question_searches_before_answer(monkeypatch):
+    """A question about an institution must consult web before the answer."""
     app_module.store = ConversationStore(":memory:")
     monkeypatch.setattr(app_module, "_signed_user", lambda cookie: "admin")
     calls = []
 
     class Backend:
         def answer(self, messages):
-            if "clasificador de uso de búsqueda web" in messages[0]["content"]:
-                calls.append("classify")
-                return json.dumps({
-                    "action": "search",
-                    "query": "requisitos ANSES asignación",
-                })
             calls.append("answer")
             assert any("EVIDENCIA_MULTIDOMINIO" in m["content"] for m in messages)
             return "Respuesta con fuentes"
@@ -367,22 +361,21 @@ def test_chat_semantic_multidomain_search_precedes_answer(monkeypatch):
     response = client.post("/api/chat", json={"text": "¿Qué requisitos pide ANSES para tramitar la asignación?"})
     assert response.status_code == 200
     assert response.json()["answer"] == "Respuesta con fuentes"
-    assert calls == ["classify", "search:requisitos ANSES asignación", "answer"]
+    assert calls == [
+        "search:¿Qué requisitos pide ANSES para tramitar la asignación?", "answer"
+    ]
     saved = app_module.store.get(response.json()["conversation_id"], "admin")
     assert len(saved) == 2
     assert all("EVIDENCIA_MULTIDOMINIO" not in m["content"] for m in saved)
 
 
-def test_chat_semantic_self_contained_request_does_not_browse(monkeypatch):
+def test_chat_self_contained_request_does_not_browse(monkeypatch):
     app_module.store = ConversationStore(":memory:")
     monkeypatch.setattr(app_module, "_signed_user", lambda cookie: "admin")
     calls = []
 
     class Backend:
         def answer(self, messages):
-            if "clasificador de uso de búsqueda web" in messages[0]["content"]:
-                calls.append("classify")
-                return '{"action":"answer"}'
             calls.append("answer")
             return "Traducción completada"
 
@@ -394,20 +387,17 @@ def test_chat_semantic_self_contained_request_does_not_browse(monkeypatch):
     client = TestClient(app_module.app, base_url="https://testserver")
     response = client.post("/api/chat", json={"text": "¿Podés traducir al italiano: buenos días?"})
     assert response.status_code == 200
-    assert calls == ["classify", "answer"]
+    assert calls == ["answer"]
 
 
 def test_chat_indirect_current_request_without_question_mark_uses_web(monkeypatch):
-    """A general factual imperative must reach the semantic classifier and web."""
+    """A general factual imperative must reach the web before the answer."""
     app_module.store = ConversationStore(":memory:")
     monkeypatch.setattr(app_module, "_signed_user", lambda cookie: "admin")
     events = []
 
     class Backend:
         def answer(self, messages):
-            if messages[0]["role"] == "system" and "clasificador" in messages[0]["content"]:
-                events.append("classify")
-                return '{"action":"search","query":"requisitos de habilitación comercial"}'
             events.append("answer")
             assert any("EVIDENCIA_INDIRECTA" in m["content"] for m in messages)
             return "Respuesta de prueba"
@@ -423,31 +413,30 @@ def test_chat_indirect_current_request_without_question_mark_uses_web(monkeypatc
     )
     assert response.status_code == 200
     assert events == [
-        "classify", "search:requisitos de habilitación comercial", "answer"
+        "search:Revisá cómo se solicita la habilitación comercial", "answer"
     ]
 
 
-def test_semantic_current_search_preserves_news_fallback_through_chat(monkeypatch):
-    """The classifier may rewrite a fresh query without any time keywords."""
+def test_local_plan_searches_the_users_own_words(monkeypatch):
+    """The first search sends the user's own words; nothing rewrites them."""
     app_module.store = ConversationStore(":memory:")
     monkeypatch.setattr(app_module, "_signed_user", lambda cookie: "admin")
-    flags = []
+    queries = []
 
     class Backend:
         def answer(self, messages):
-            if "clasificador de uso de búsqueda web" in messages[0]["content"]:
-                return '{"action":"search","query":"requisitos habilitación comercial"}'
-            return "No hay datos verificados"
+            return "El trámite exige CUIT y el formulario 2."
 
     monkeypatch.setattr(app_module, "get_backend", lambda: Backend())
     monkeypatch.setattr(
         research, "web_evidence_with_pages",
-        lambda query, **kwargs: flags.append((query, kwargs)) or "Sin fuentes confirmadas",
+        lambda query, **kwargs: queries.append(query) or "Sin fuentes confirmadas",
     )
     client = TestClient(app_module.app, base_url="https://testserver")
-    response = client.post("/api/chat", json={"text": "¿Qué exige el trámite de habilitación comercial?"})
+    question = "¿Qué exige el trámite de habilitación comercial?"
+    response = client.post("/api/chat", json={"text": question})
     assert response.status_code == 200
-    assert flags == [("requisitos habilitación comercial", {"news_fallback": True})]
+    assert queries == [question]
 
 
 def test_chat_pasted_current_text_skips_search_and_classifier(monkeypatch):
