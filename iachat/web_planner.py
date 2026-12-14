@@ -221,6 +221,9 @@ SEMANTIC_WEB_POLICY = (
     "requieran corroboración externa. También para preguntas indirectas o "
     "paráfrasis sin referencias temporales. Si hay incertidumbre sobre la "
     "vigencia o precisión de un hecho externo, preferí search. "
+    "Un mensaje afirmativo que nombra algo real ('tengo los auriculares X', "
+    "'me compré un auto usado', 'estoy con el trámite del DNI') también pide "
+    "información útil sobre eso: elegí search salvo que sea sólo charla. "
     "Elegí answer para charla, traducción, corrección/redacción, resumen de "
     "texto suministrado, cálculo y razonamiento autosuficiente, explicaciones "
     "atemporales y programación sin dependencia de versiones actuales. "
@@ -251,15 +254,13 @@ def plan_web_lookup_semantic(
     if (has_attachments or not message.strip()
             or fallback.reason in ("self_contained_text", "explicit_search", "conversational_check")):
         return fallback
-    # Only informational questions need an additional model call. Preserve
-    # direct chat/imperatives and personal-history recall as one-call tasks.
-    # This is a negative fast path, NOT a list of subjects eligible for web.
-    if not (
-        fallback.action == "search"
-        or re.search(r"[¿?]", message)
-        or INFORMATIONAL_REQUEST.search(message)
-        or INDIRECT_INFORMATION_REQUEST.search(message)
-    ) or re.search(
+    # Classify by default, whatever the shape of the message: a statement can
+    # need external facts as much as a question ("tengo los auriculares X" asks
+    # what to expect from them), and a paraphrase can hide a request without a
+    # question mark. Only chat, personal recall and one-word replies skip the
+    # classifier. This is a negative gate, not a list of eligible subjects.
+    from .gap_research import is_chat_only
+    if is_chat_only(message) or re.search(
         r"(?i)\b(?:record[aá]s|recuerd[oa]|dije|dijiste|te\s+acord[aá]s)\b", message
     ):
         return fallback

@@ -36,7 +36,9 @@ ANSWER_SHAPE_GUIDANCE = (
     "ayudá con lo que sirve para el caso (cómo se usa o se configura, qué opciones hay, "
     "qué cuidado o durabilidad esperar, qué conviene revisar antes de decidir) y aclaralo "
     "en una línea. Prohibido cerrar con sólo 'no tengo información' o con 'decime y lo "
-    "busco': si el usuario nombró algo, contale lo útil que sabés de eso."
+    "busco': si el usuario nombró algo, contale lo útil que sabés de eso. Tampoco contestes "
+    "sólo con una pregunta de vuelta ni con un 'depende': dá primero lo útil que ya sabés y "
+    "pedí el dato que falte después, si hace falta."
 )
 
 
@@ -398,7 +400,8 @@ class ProviderBackend:
                 "Nunca dejes una respuesta vacía de contenido: si no tenés el dato exacto, "
                 "igual ayudá con lo útil para el caso (uso, configuración, opciones, cuidado, "
                 "durabilidad, qué revisar) y aclaralo en una línea; no cierres con 'no tengo "
-                "información' ni con 'decime y lo busco'."
+                "información' ni con 'decime y lo busco', ni contestes sólo con una pregunta "
+                "de vuelta o con un 'depende': lo útil va primero."
             )
         }
         prepared = [guidance] + [

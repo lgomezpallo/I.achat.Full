@@ -35,12 +35,18 @@ def test_two_turns_through_router_contract_and_persistence(monkeypatch, tmp_path
     module.store = ConversationStore(str(dbfile))
     monkeypatch.setattr(module, "get_backend", lambda: RouterBackend("http://router:8010", token="testing"))
     outgoing = []
+    answers = []
 
     def fake_post(url, **kwargs):
         assert url == "http://router:8010/route"
         assert kwargs["headers"] == {"Authorization": "Bearer testing"}
         outgoing.append(kwargs["json"])
-        return RealFormatRouterResponse("Primera respuesta" if len(outgoing) == 1 else "Segunda respuesta")
+        # The web planner asks for one decision before the answer itself.
+        if kwargs["json"]["task"].startswith('{"consulta"'):
+            return RealFormatRouterResponse('{"action":"answer"}')
+        answers.append(kwargs["json"])
+        return RealFormatRouterResponse(
+            "Primera respuesta" if len(answers) == 1 else "Segunda respuesta")
 
     monkeypatch.setattr("iachat.backend.httpx.post", fake_post)
     client = TestClient(app)
@@ -50,13 +56,13 @@ def test_two_turns_through_router_contract_and_persistence(monkeypatch, tmp_path
     cid = first.json()["conversation_id"]
     second = client.post("/api/chat", json={"conversation_id": cid, "text": "¿Qué color dije?"})
     assert second.status_code == 200
-    assert outgoing[0]["task"] == "Mi color favorito es azul"
-    assert outgoing[1]["task"] == "¿Qué color dije?"
-    assert outgoing[1]["conversation"] == [
+    assert [item["task"] for item in answers] == [
+        "Mi color favorito es azul", "¿Qué color dije?"]
+    assert answers[1]["conversation"] == [
         {"role": "user", "content": "Mi color favorito es azul"},
         {"role": "assistant", "content": "Primera respuesta"},
     ]
-    assert "decompose" not in outgoing[1]
+    assert "decompose" not in answers[1]
     assert len(ConversationStore(str(dbfile)).get(cid)) == 4
 
 

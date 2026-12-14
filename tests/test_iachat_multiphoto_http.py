@@ -39,7 +39,10 @@ def test_two_images_and_followup_reuse_originals(monkeypatch, tmp_path):
         "conversation_id": conversation_id, "text": "Compará las dos fotos anteriores"
     })
     assert followup.status_code == 200, followup.text
-    assert len(backend.calls[1][1]) == 2
+    # Only the calls that carry images: the web planner also asks the backend.
+    visual_calls = [call for call in backend.calls if call[1]]
+    assert len(visual_calls) == 2
+    assert len(visual_calls[1][1]) == 2
     assert len(followup.json()["history"]) == 4
     assert PNG not in repr(followup.json()["history"])
 

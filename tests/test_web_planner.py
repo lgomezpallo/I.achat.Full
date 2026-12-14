@@ -262,7 +262,7 @@ def test_semantic_classifies_indirect_requests_without_question_marks():
     assert classifier.queries == list(questions)
 
 
-def test_indirect_request_classification_can_decline_browsing():
+def test_any_message_is_classified_and_the_classifier_can_decline():
     from iachat.web_planner import plan_web_lookup_semantic
 
     class Classifier:
@@ -276,8 +276,8 @@ def test_indirect_request_classification_can_decline_browsing():
     assert plan_web_lookup_semantic(
         "Traducí cómo se dice buen día en italiano", (), classifier
     ).action == "answer"
-    # Translation is self-contained; no need to spend a model call classifying it.
-    assert classifier.calls == 0
+    # The classifier decides, not a list of verbs: one cheap call, no search.
+    assert classifier.calls == 1
 
 
 def test_semantic_accepts_only_strict_json_fences_from_free_models():
@@ -364,6 +364,29 @@ def test_short_clarification_does_not_turn_any_chat_into_web_search():
         user("¿Cuándo juega River?"), assistant("¿A cuál te referís?"),
         user("Otro tema"), assistant("¿Cuál?"),
     ]).action == "answer"
+
+
+def test_plain_statement_can_need_facts_without_a_question_mark():
+    """A statement about something real asks for help as much as a question."""
+    from iachat.web_planner import plan_web_lookup_semantic
+    import json
+
+    class Classifier:
+        def __init__(self):
+            self.queries = []
+        def answer(self, messages):
+            payload = json.loads(messages[-1]["content"])
+            self.queries.append(payload["consulta"])
+            return json.dumps({"action": "search", "query": payload["consulta"]})
+
+    classifier = Classifier()
+    plan = plan_web_lookup_semantic("Tengo los auriculares Xiaomi earbuds 6", (), classifier)
+    assert plan.action == "search"
+    assert classifier.queries == ["Tengo los auriculares Xiaomi earbuds 6"]
+
+    # Chat is not a topic: no classifier call and no search.
+    assert plan_web_lookup_semantic("Gracias", (), classifier).action == "answer"
+    assert classifier.queries == ["Tengo los auriculares Xiaomi earbuds 6"]
 
 
 def test_conversational_checks_do_not_spend_classifier_or_search():
