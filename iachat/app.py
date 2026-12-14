@@ -727,11 +727,23 @@ def chat(message: MessageInput, request: Request, background_tasks: BackgroundTa
             messages_for_router = [*memory_context, *recent_history, *web_tool_messages, {"role": "user", "content": content_for_router or "Describí las imágenes adjuntas."}]
             answer = _model_answer(get_backend(), messages_for_router)
         model_ms = int((time.monotonic() - model_started) * 1000)
-        if web_lookup_performed:
+        # An answer that admits a missing detail is a search signal on its own,
+        # so this runs even when the planner saw no reason to look anything up
+        # first: a plain statement can still name something the model does not
+        # know. Recall of the user's own words stays out of the web.
+        personal_recall = bool(re.search(
+            r"(?i)\b(?:record[aá]s|recuerd[oa]|te\s+acord[aá]s|dije|dijiste|"
+            r"mi\s+nombre|me\s+llamo|c[oó]mo\s+me\s+llam)", message.text or ""))
+        may_search_gap = bool(message.text) and not message.attachments and not personal_recall
+        if web_lookup_performed or may_search_gap:
             # One bounded second search when the answer itself said a detail is
             # missing. The user asked for the datum, not for an apology.
             from .gap_research import better_after_search, followup_query, strip_search_request
             followup = followup_query(message.text, answer)
+            if followup and not web_lookup_performed:
+                # This becomes the turn's evidence, so sources and grounding
+                # apply to it like any other lookup.
+                web_lookup_performed = True
             if followup:
                 gap_started = time.monotonic()
                 extra_part = web_evidence_with_pages(followup, news_fallback=True)
@@ -742,10 +754,10 @@ def chat(message: MessageInput, request: Request, background_tasks: BackgroundTa
                     "La respuesta anterior no entregaba el dato pedido, así que "
                     "se hizo una segunda búsqueda con más detalle. Contestá ahora "
                     "con el dato concreto que aparezca en la evidencia: no digas "
-                    "que te falta información, no pidas disculpas y no menciones "
-                    "búsquedas, notas ni fuentes. Si la evidencia nueva tampoco "
-                    "lo confirma, aclaralo en una sola frase, sin repetir que "
-                    "no pudiste verificar."}
+                    "que te falta información, no pidas disculpas, no ofrezcas "
+                    "volver a buscar y no menciones búsquedas, notas ni fuentes. "
+                    "Si la evidencia nueva tampoco lo confirma, aclaralo en una "
+                    "sola frase, sin repetir que no pudiste verificar."}
                 try:
                     retried = _model_answer(get_backend(), [
                         *memory_context, retry_note, *recent_history,

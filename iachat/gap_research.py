@@ -5,7 +5,8 @@ the evidence it received does not cover part of the question. IAchat reads that
 line, runs one extra bounded search and asks again, so the user sees the datum
 instead of an apology. A plain hedge ("no he podido verificar") is treated the
 same way: the answer said the data is missing, so the app searches before it
-keeps that answer.
+keeps that answer. The same applies to an answer that only offers to look it up
+("decime y lo busco"): the offer is not the datum.
 """
 from __future__ import annotations
 
@@ -22,11 +23,16 @@ UNCERTAINTY = re.compile(
     r"(?:verificar|confirmar|comprobar|chequear|encontrar|dar\s+con)|"
     r"no\s+tengo\s+(?:informaci[oó]n|datos|certeza|detalles|el\s+dato)|"
     r"no\s+dispongo\s+de|"
+    r"no\s+cuento\s+con\s+(?:informaci[oó]n|datos|detalles)|"
     r"no\s+encontr[eé]\s+(?:informaci[oó]n|datos|el\s+dato|detalles)|"
     r"no\s+hay\s+(?:informaci[oó]n|datos)\s+(?:disponible|verificad|confirmad)|"
     r"no\s+(?:est[aá]|queda)\s+(?:verificado|confirmado)|"
     r"sin\s+(?:confirmar|verificar)|"
-    r"no\s+se\s+pudo\s+(?:confirmar|verificar)"
+    r"no\s+se\s+pudo\s+(?:confirmar|verificar)|"
+    # Offering to search instead of searching leaves the user with no datum.
+    r"(?:lo|la|los|las)\s+buscar[eé]\b|"
+    r"puedo\s+buscar(?:l[oa]s?|te)|"
+    r"si\s+(?:quer[eé]s|dese[aá]s|necesit[aá]s)[^.\n]{0,80}\bbusc"
     r")\b"
 )
 

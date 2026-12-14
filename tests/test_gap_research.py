@@ -21,6 +21,14 @@ def test_hedge_phrases_are_detected():
     assert not admits_missing_detail("River juega a las 19 en La Plata.")
 
 
+def test_offer_to_search_counts_as_a_missing_detail():
+    answer = ("No tengo información verificada sobre ese modelo en mi base de datos "
+              "actual, así que si necesitas detalles, decilo y lo buscaré.")
+    assert admits_missing_detail(answer)
+    assert followup_query("Tengo los auriculares Xiaomi earbuds 6", answer) == \
+        "Tengo los auriculares Xiaomi earbuds 6"
+
+
 def test_plain_answer_asks_for_no_extra_search():
     assert followup_query("¿Cuándo juega River?", "River juega hoy a las 19.") == ""
 
@@ -80,3 +88,19 @@ def test_chat_searches_again_before_keeping_a_hedged_answer(monkeypatch):
     answer = response.json()["answer"]
     assert "Armani" in answer
     assert "No he podido" not in answer
+
+
+def test_chat_searches_when_the_answer_admits_no_data_without_a_plan(monkeypatch):
+    """A plain statement gets a search too, if the answer says it lacks the data."""
+    searches = []
+    question = "Tengo los auriculares Xiaomi earbuds 6"
+    client = _client(monkeypatch, [
+        "No tengo información verificada sobre ese modelo en mi base de datos; "
+        "si querés, te la busco.",
+        "Los Xiaomi Earbuds 6 son inalámbricos, con cancelación de ruido y hasta "
+        "36 horas de uso con el estuche.",
+    ], searches)
+    response = client.post("/api/chat", json={"text": question})
+    assert response.status_code == 200
+    assert searches == [question]
+    assert "cancelación de ruido" in response.json()["answer"]
