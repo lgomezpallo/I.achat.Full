@@ -9,6 +9,7 @@ from collections.abc import Iterator
 import httpx
 
 from .answer_quality import (
+    is_echo as _is_echo,
     looks_truncated as _looks_truncated,  # compat: tests import it from here
     refine,
     strip_control_tokens,
@@ -42,6 +43,15 @@ ANSWER_SHAPE_GUIDANCE = (
     "busco': si el usuario nombró algo, contale lo útil que sabés de eso. Tampoco contestes "
     "sólo con una pregunta de vuelta ni con un 'depende': dá primero lo útil que ya sabés y "
     "pedí el dato que falte después, si hace falta."
+)
+
+
+# Some providers return the user's own message as the answer. This guard says
+# outright that the task is the question, not the reply.
+ECHO_GUARD_GUIDANCE = (
+    "Instrucción de IAchat: el último mensaje del usuario es su consulta, no la "
+    "respuesta. No lo repitas ni lo copies: contestá directamente qué necesita "
+    "saber, con ayuda concreta sobre lo que plantea."
 )
 
 
@@ -196,6 +206,11 @@ class RouterFirstBackend:
                         raise
             if not answer:
                 raise exc
+        task = messages[-1]["content"]
+        if _is_echo(task, answer):
+            answer, cut = self._retry_echo(
+                url, token, task, context, conversation, images, messages
+            )
         answer = self._complete(answer, url, token, context, conversation, cut)
 
         # The Router answers in one pass. Verify the answer delivers the datum
@@ -212,6 +227,34 @@ class RouterFirstBackend:
 
         return refine(messages[-1]["content"], answer, ask,
                       structured=wants_structured_output(messages))
+
+    def _retry_echo(self, url: str, token: str, task: str, context: str,
+                    conversation: list[dict[str, str]], images: list[str] | None,
+                    messages: list[dict[str, str]]) -> tuple[str, bool]:
+        """Ask again when Router returns the user's message as the answer.
+
+        The guard instruction states that the task is the question. When web
+        evidence is present it also tries without it, because a weak provider
+        can lose the task behind the data block. An echo is never a valid
+        answer to a real question.
+        """
+        guard = (context + "\n" + ECHO_GUARD_GUIDANCE).strip()
+        attempts = [(guard, conversation)]
+        lean = [item for item in messages
+                if not (item.get("content") or "").lstrip().startswith(
+                    "[DATOS DE HERRAMIENTA WEB")]
+        if len(lean) != len(messages):
+            attempts.append((guard, self._split(lean)[1]))
+        for attempt_context, attempt_conversation in attempts:
+            try:
+                answer, cut = self._route(
+                    url, token, task, attempt_context, attempt_conversation, images
+                )
+            except RuntimeError:
+                continue
+            if answer and not _is_echo(task, answer):
+                return answer, cut
+        raise RuntimeError("router_failed_echo")
 
     def _split(self, messages: list[dict[str, str]]) -> tuple[str, list[dict[str, str]]]:
         """Router's two inputs: trusted system context and the conversation."""
@@ -506,6 +549,13 @@ class ProviderBackend:
         answer = strip_control_tokens(self._dispatch(prepared, bool(images), on_delta=on_delta))
         if not answer:
             raise RuntimeError("providers_failed")
+        task = messages[-1]["content"]
+        if _is_echo(task, answer):
+            guarded = [prepared[0], {"role": "system", "content": ECHO_GUARD_GUIDANCE}, *prepared[1:]]
+            retried = strip_control_tokens(self._dispatch(guarded, bool(images)))
+            if not retried or _is_echo(task, retried):
+                raise RuntimeError("providers_failed")
+            answer = retried
 
         # Same check the Router path uses: an answer that never reaches the
         # asked datum is repaired once, and a failed repair keeps the original.

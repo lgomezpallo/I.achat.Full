@@ -10,6 +10,7 @@ antes de mostrarla, en lugar de confiar en que el modelo la cumplió.
 """
 from __future__ import annotations
 import re
+import unicodedata
 
 # Cierres que prueban que la frase terminó y no hubo corte por presupuesto.
 _TERMINALS = (".", "!", "?", "…", "»", '"', "'")
@@ -139,6 +140,32 @@ def looks_truncated(text: str) -> bool:
         return True
     last_line = body.splitlines()[-1].strip()
     return last_line.startswith("|") and not last_line.endswith("|")
+
+
+def _echo_words(text: str) -> str:
+    """Palabras en minúscula y sin tildes, para comparar dos mensajes."""
+    plain = "".join(
+        ch for ch in unicodedata.normalize("NFKD", text or "")
+        if not unicodedata.combining(ch)
+    )
+    return " ".join(re.findall(r"[^\W_]+", plain.casefold()))
+
+
+def is_echo(question: str, answer: str) -> bool:
+    """True when the answer only repeats the user's message.
+
+    A provider can return the task itself as if it were the answer. That is
+    never a reply to a real question, so the caller asks again instead of
+    showing it. Short chat lines ("hola" -> "Hola") are normal answers.
+    """
+    asked = _echo_words(question)
+    replied = _echo_words(answer)
+    if not asked or not replied or replied != asked:
+        return False
+    if len(asked.split()) < 2:
+        return False
+    from .gap_research import is_chat_only
+    return not is_chat_only(question)
 
 
 def wants_structured_output(messages: list[dict[str, str]]) -> bool:

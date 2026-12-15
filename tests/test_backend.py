@@ -117,3 +117,48 @@ def test_empty_router_answer_retries_without_web_evidence(monkeypatch):
         "[DATOS DE HERRAMIENTA WEB" not in (item.get("content") or "")
         for item in sent[1].get("conversation", [])
     )
+
+def test_echoed_router_answer_is_retried_with_guard(monkeypatch):
+    """Router returning the user's message is not an answer: ask again."""
+    from iachat.backend import RouterFirstBackend
+    sent = []
+    class Reply:
+        def __init__(self, body):
+            self.status_code = 200
+            self.body = body
+        def json(self):
+            return self.body
+    def fake_post(url, headers=None, json=None, timeout=None):
+        sent.append(json)
+        if len(sent) == 1:
+            return Reply({"ok": True, "text": "Tengo auriculares Xiaomi earbuds 6."})
+        return Reply({"ok": True, "text": "Son auriculares inalambricos con cancelacion de ruido."})
+    monkeypatch.setattr(module.httpx, "post", fake_post)
+    answer = RouterFirstBackend("http://router:8010", token="t").answer([
+        {"role": "user", "content": "Tengo auriculares Xiaomi earbuds 6"},
+    ])
+    assert answer.startswith("Son auriculares")
+    assert len(sent) == 2
+    assert "No lo repitas" in sent[1]["context"]
+
+
+def test_persistent_router_echo_is_reported_not_shown(monkeypatch):
+    import pytest
+    from iachat.backend import RouterFirstBackend
+    class Reply:
+        status_code = 200
+        def json(self):
+            return {"ok": True, "text": "Tengo auriculares Xiaomi earbuds 6."}
+    monkeypatch.setattr(module.httpx, "post", lambda *a, **k: Reply())
+    with pytest.raises(RuntimeError, match="router_failed_echo"):
+        RouterFirstBackend("http://router:8010", token="t").answer([
+            {"role": "user", "content": "Tengo auriculares Xiaomi earbuds 6"},
+        ])
+
+
+def test_echo_detection_ignores_chat_and_real_answers():
+    from iachat.answer_quality import is_echo
+    assert is_echo("Tengo auriculares Xiaomi earbuds 6", "tengo auriculares xiaomi earbuds 6.")
+    assert not is_echo("Tengo auriculares Xiaomi earbuds 6", "Son auriculares inalambricos.")
+    assert not is_echo("Hola", "Hola")
+    assert is_echo("Anda esto?", "Anda esto?")
