@@ -16,6 +16,18 @@ import re
 
 # One marker per answer, deliberately narrow: the query is data, not prose.
 SEARCH_REQUEST = re.compile(r"(?im)^[ \t>*\-]*\[?BUSCAR:\s*([^\]\n]{1,300})\]?[ \t]*$")
+# Models also append the marker to the last sentence instead of a new line:
+# "...para la final. BUSCAR: consulta más específica". Inline matching is
+# uppercase only so the word never matches ordinary prose.
+INLINE_SEARCH_REQUEST = re.compile(
+    r"(?m)[ \t]+\[?BUSCAR:\s*([^\]\n]{1,300})\]?[ \t]*\.?[ \t]*$"
+)
+_MARKERS = (SEARCH_REQUEST, INLINE_SEARCH_REQUEST)
+# The prompt asks for a real query; when the model only echoes the
+# instruction, the user's own words are the better search.
+_PLACEHOLDER_QUERY = re.compile(
+    r"(?i)^(?:consulta|b[uú]squeda|query)\s+(?:m[aá]s\s+)?espec[ií]fica\s*$"
+)
 
 # Phrases that admit the requested detail is not in the answer. They describe
 # a missing fact, not a style, so a second search is always worthwhile.
@@ -74,17 +86,22 @@ def requested_search(answer: str) -> str:
     """The query the model asked for, or an empty string."""
     if not isinstance(answer, str):
         return ""
-    match = SEARCH_REQUEST.search(answer)
-    return " ".join(match.group(1).split()) if match else ""
+    for marker in _MARKERS:
+        match = marker.search(answer)
+        if match:
+            return " ".join(match.group(1).split())
+    return ""
 
 
 def strip_search_request(answer: str) -> str:
     """Remove the tool line so the user never reads it."""
     if not isinstance(answer, str):
         return ""
-    if not SEARCH_REQUEST.search(answer):
+    cleaned = answer
+    for marker in _MARKERS:
+        cleaned = marker.sub("", cleaned)
+    if cleaned == answer:
         return answer
-    cleaned = SEARCH_REQUEST.sub("", answer)
     return re.sub(r"\n{3,}", "\n\n", cleaned).strip()
 
 
@@ -131,11 +148,12 @@ def followup_query(question: str, answer: str) -> str:
     the data. Chat messages never trigger a search.
     """
     explicit = requested_search(answer)
-    if explicit:
+    if explicit and not _PLACEHOLDER_QUERY.match(explicit):
         return explicit[:300]
     if is_chat_only(question):
         return ""
-    if admits_missing_detail(answer, question):
+    # A placeholder marker still says the evidence was not enough.
+    if explicit or admits_missing_detail(answer, question):
         return " ".join((question or "").split())[:300]
     return ""
 

@@ -50,6 +50,26 @@ def test_model_requested_query_is_preferred_and_never_shown():
     assert cleaned == "La final es hoy a las 19."
 
 
+def test_inline_search_marker_is_read_and_removed():
+    answer = (
+        "No se pudo confirmar con fuentes disponibles. Lo más útil que sé es que "
+        "sirven para audio en general. BUSCAR: consulta más específica"
+    )
+    assert requested_search(answer) == "consulta más específica"
+    cleaned = strip_search_request(answer)
+    assert "BUSCAR" not in cleaned
+    assert cleaned.endswith("en general.")
+    # The marker echoes the instruction, so the user's words are searched.
+    assert followup_query("Tengo unos auriculares Xiaomi", answer) == \
+        "Tengo unos auriculares Xiaomi"
+
+
+def test_ordinary_prose_that_says_buscar_is_left_alone():
+    answer = "Para llegar, buscá en el mapa del estadio."
+    assert requested_search(answer) == ""
+    assert strip_search_request(answer) == answer
+
+
 def test_retry_is_kept_only_when_it_hedges_less():
     hedged = "No he podido verificar la formación del equipo para hoy."
     good = "River forma con Armani; Montiel, Martínez y Díaz atrás; la final es hoy a las 19."
