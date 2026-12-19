@@ -204,3 +204,10 @@ def test_chat_keeps_searching_until_the_answer_says_something(monkeypatch):
     assert searches == [question, question, widen_query(question, 2)]
     answer = response.json()["answer"]
     assert "USB-C" in answer and "No pude confirmar" not in answer
+
+
+def test_writing_request_does_not_trigger_more_searches():
+    from iachat.gap_research import followup_query
+    question = "Necesito un texto de la historia del rock progresivo de 1000 palabras"
+    answer = "No logré encontrar un texto de la historia del rock progresivo con más de 1000 palabras en esta búsqueda."
+    assert followup_query(question, answer) == ""

@@ -332,3 +332,15 @@ def test_two_independent_schedule_questions_split_without_duplication():
     assert split_independent_search_questions(
         "Probando si anda IAchat con mi cuenta de mail"
     ) == ["Probando si anda IAchat con mi cuenta de mail"]
+
+
+def test_writing_request_answers_from_knowledge_without_search():
+    plan = plan_web_lookup(
+        "Necesito un texto de la historia del rock progresivo, que no tenga menos de 1000 palabras"
+    )
+    assert (plan.action, plan.reason) == ("answer", "general_content")
+
+
+def test_writing_request_about_today_still_searches():
+    plan = plan_web_lookup("Escribime un texto sobre las noticias de hoy")
+    assert plan.action == "search"

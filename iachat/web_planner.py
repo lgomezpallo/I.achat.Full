@@ -112,6 +112,28 @@ SELF_CONTAINED_TASK = re.compile(
 )
 
 
+# Requests to write or explain something from general knowledge. The topic
+# may be anything; the shape is a creation verb plus a content noun. Current
+# facts still win because needs_current_information runs first in the plan.
+GENERAL_CONTENT_REQUEST = re.compile(
+    r"(?i)\b(?:escrib\w*|redact\w*|gener[aá]\w*|cre[aá]\w*|hac[eé](?:me)?|"
+    r"arm[aá]\w*|dame|contame|dec[íi]me|necesito|quiero|busco|"
+    r"me\s+gustar[íi]a)\b[^.!?\n]{0,60}\b(?:texto|textos|ensayo|gu[íi]a|"
+    r"resumen|art[íi]culo|historia|cuento|poema|carta|informe|"
+    r"explicaci[oó]n|redacci[oó]n|monograf[íi]a|lista|listado|"
+    r"biograf[íi]a|relato)\b"
+)
+
+
+def is_general_content_request(text: str) -> bool:
+    """True when the user asks for a text or explanation of general knowledge."""
+    if not isinstance(text, str):
+        return False
+    if not text.strip() or needs_current_information(text):
+        return False
+    return bool(GENERAL_CONTENT_REQUEST.search(text))
+
+
 def _names_external_thing(text: str) -> bool:
     """True when the message names a real thing: a proper name or a case number."""
     words = re.findall(r"\S+", text)
@@ -252,6 +274,8 @@ def plan_web_lookup(
         return _followup_plan(question, history)
     if SELF_CONTAINED_TASK.match(question) or CHAT_QUESTION.search(question):
         return WebLookupPlan("answer", reason="self_contained")
+    if is_general_content_request(question):
+        return WebLookupPlan("answer", reason="general_content")
     if _needs_lookup(question):
         return WebLookupPlan("search", question[:MAX_SEARCH_QUERY], "local_intent")
     return WebLookupPlan("answer", reason="no_web_signal")
