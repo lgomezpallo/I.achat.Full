@@ -1,0 +1,86 @@
+name: Activar streaming de Router en IAchat
+# Corre una vez por SSH sobre la VM Oracle: prueba si Router responde por
+# pedazos y solo entonces activa IACHAT_ROUTER_STREAM=1 en IAchat.
+on:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/router-stream-enable.yml
+      - scripts/router_stream_enable_remote.sh
+
+permissions:
+  contents: read
+  statuses: write
+
+concurrency:
+  group: iachat-router-stream-enable
+  cancel-in-progress: false
+
+jobs:
+  enable:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: oracle-production
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Comprobar configuración de conexión
+        env:
+          ORACLE_HOST: ${{ secrets.ORACLE_HOST }}
+          ORACLE_USER: ${{ secrets.ORACLE_USER }}
+          ORACLE_SSH_KEY: ${{ secrets.ORACLE_SSH_KEY }}
+        run: |
+          set -eu
+          bash scripts/oracle_ssh_preflight.sh --connect
+          test -n "$ORACLE_HOST" && test -n "$ORACLE_USER" && test -n "$ORACLE_SSH_KEY" || {
+            echo "::error::Falta configurar acceso a Oracle en los secretos del entorno oracle-production."
+            exit 1
+          }
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$ORACLE_SSH_KEY" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          ssh-keyscan -T 10 -t ed25519 "$ORACLE_HOST" 2>/dev/null > ~/.ssh/known_hosts
+          test -s ~/.ssh/known_hosts
+          actual="$(ssh-keygen -lf ~/.ssh/known_hosts -E sha256 | awk '{print $2}' | head -1)"
+          expected='SHA256:UDVMx6HCL8d412N+TaY4O0Ob1rGVTWI6vKmz0Dm3yyY'
+          test "$actual" = "$expected" || { echo "::error::La huella SSH cambió. No se activa nada."; exit 1; }
+          chmod 600 ~/.ssh/known_hosts
+      - name: Probar streaming y activarlo si funciona
+        env:
+          ORACLE_HOST: ${{ secrets.ORACLE_HOST }}
+          ORACLE_USER: ${{ secrets.ORACLE_USER }}
+        run: |
+          set -uo pipefail
+          SSH_OPTS="-o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15"
+          ssh $SSH_OPTS "$ORACLE_USER@$ORACLE_HOST" "bash -s" < scripts/router_stream_enable_remote.sh > /tmp/stream.out 2>&1
+          rc=$?
+          cat /tmp/stream.out
+          result="$(grep -E '^STREAM_ACTIVATE_RESULT=' /tmp/stream.out | tail -1 || true)"
+          if [ -z "$result" ]; then
+            result="STREAM_ACTIVATE_RESULT=failed reason=no_output rc=$rc"
+          fi
+          printf '%s\n' "$result" > /tmp/stream_result
+          exit $rc
+      - name: Limpiar clave temporal
+        if: always()
+        run: rm -f ~/.ssh/id_ed25519 ~/.ssh/known_hosts
+      - name: Publicar resultado
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_SHA: ${{ github.sha }}
+          JOB_STATUS: ${{ job.status }}
+        run: |
+          set -eu
+          result="$(cat /tmp/stream_result 2>/dev/null || echo 'STREAM_ACTIVATE_RESULT=failed reason=no_result')"
+          description="$(printf '%s %s' "$JOB_STATUS" "$result" | cut -c1-140)"
+          case "$JOB_STATUS" in success) state=success;; *) state=failure;; esac
+          curl -fsS --max-time 12 -X POST \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            -H "X-GitHub-Api-Version: 2022-11-28" \
+            -d "{\"state\":\"$state\",\"context\":\"iachat/router-stream\",\"description\":\"$description\",\"target_url\":\"https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID\"}" \
+            "https://api.github.com/repos/$GITHUB_REPOSITORY/statuses/$RELEASE_SHA" >/dev/null \
+            || echo "::warning::No se pudo publicar el resultado"
