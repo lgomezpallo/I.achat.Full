@@ -23,6 +23,19 @@ class _Response:
         return self._payload
 
 
+class _StreamResponse(_Response):
+    """Context manager with lines, like the streaming Router response."""
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+    def iter_lines(self):
+        return iter(self.text.splitlines())
+
+
 def test_stream_is_off_until_the_flag_is_set(monkeypatch):
     sent = []
 
@@ -49,8 +62,8 @@ def test_router_pieces_are_forwarded_and_the_checked_answer_wins(monkeypatch):
         "data: [DONE]\n\n"
     )
     monkeypatch.setattr(
-        backend.httpx, "post",
-        lambda url, **kwargs: _Response(body, "text/event-stream"),
+        backend.httpx, "stream",
+        lambda *args, **kwargs: _StreamResponse(body, "text/event-stream"),
     )
     monkeypatch.setenv("IACHAT_ROUTER_STREAM", "1")
     pieces = []
@@ -68,6 +81,10 @@ def test_flag_on_with_a_plain_json_answer_falls_back(monkeypatch):
         backend.httpx, "post",
         lambda url, **kwargs: _Response("Listo.", "application/json"),
     )
+    monkeypatch.setattr(
+        backend.httpx, "stream",
+        lambda *args, **kwargs: _StreamResponse("Listo.", "application/json"),
+    )
     pieces = []
     answer = backend.RouterBackend("http://router:8010", token="t").answer(
         [{"role": "user", "content": "Hola"}], on_delta=pieces.append
@@ -79,8 +96,8 @@ def test_flag_on_with_a_plain_json_answer_falls_back(monkeypatch):
 def test_one_object_stream_answer_is_used(monkeypatch):
     body = 'data: {"ok": true, "text": "Hola"}\n\ndata: [DONE]\n\n'
     monkeypatch.setattr(
-        backend.httpx, "post",
-        lambda url, **kwargs: _Response(body, "text/event-stream"),
+        backend.httpx, "stream",
+        lambda *args, **kwargs: _StreamResponse(body, "text/event-stream"),
     )
     monkeypatch.setenv("IACHAT_ROUTER_STREAM", "1")
     pieces = []
@@ -105,11 +122,14 @@ def test_broken_stream_asks_again_as_one_response(monkeypatch):
 
     def fake_post(url, **kwargs):
         calls.append(kwargs.get("json") or {})
-        if len(calls) == 1:
-            return _Response('data: {"delta": ""}\n\n', "text/event-stream")
         return Plain()
 
+    def fake_stream(method, url, **kwargs):
+        calls.append(kwargs.get("json") or {})
+        return _StreamResponse('data: {"delta": ""}\n\n', "text/event-stream")
+
     monkeypatch.setattr(backend.httpx, "post", fake_post)
+    monkeypatch.setattr(backend.httpx, "stream", fake_stream)
     monkeypatch.setenv("IACHAT_ROUTER_STREAM", "1")
     answer = backend.RouterBackend("http://router:8010", token="t").answer(
         [{"role": "user", "content": "Hola"}], on_delta=lambda piece: None
