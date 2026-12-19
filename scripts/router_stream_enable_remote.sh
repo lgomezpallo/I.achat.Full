@@ -121,6 +121,78 @@ if ! grep -q '^SSE_RESULT=streaming$' "$probe_out"; then
   exit 1
 fi
 
+# Diagnóstico: ¿Router entrega un texto largo cuando el usuario lo pide?
+long_out="$(mktemp)"
+ROUTER_URL="$router_url" ROUTER_TOKEN="$token" python3 - >"$long_out" 2>&1 <<'PY'
+import http.client, json, os, time, urllib.parse
+
+url = urllib.parse.urlparse(os.environ["ROUTER_URL"])
+path = (url.path.rstrip("/") or "") + "/route"
+body = json.dumps({
+    "task": "Escribí una guía orientativa de la historia de Pink Floyd en más de 1000 líneas.",
+    "context": "Instrucción de IAchat: respondé en el mismo idioma que el último mensaje del usuario.",
+    "conversation": [],
+    "required_capabilities": ["chat"],
+    "images": [],
+    "application_name": "iachat",
+    "stream": True,
+}).encode()
+conn = http.client.HTTPConnection(url.hostname, url.port or 80, timeout=150)
+start = time.monotonic()
+conn.request("POST", path, body=body, headers={
+    "Authorization": "Bearer " + os.environ["ROUTER_TOKEN"],
+    "Accept": "text/event-stream",
+    "Content-Type": "application/json",
+})
+resp = conn.getresponse()
+status = resp.status
+text, done, reason, pieces, meta_keys = [], False, None, 0, set()
+buf = b""
+while True:
+    try:
+        chunk = resp.read1(4096)
+    except Exception:
+        break
+    if not chunk:
+        break
+    buf += chunk
+    while b"\n" in buf:
+        line, _, buf = buf.partition(b"\n")
+        line = line.strip()
+        if not line.startswith(b"data:"):
+            continue
+        data = line[5:].strip()
+        if not data or data == b"[DONE]":
+            continue
+        try:
+            payload = json.loads(data)
+        except ValueError:
+            continue
+        if isinstance(payload.get("delta"), str):
+            text.append(payload["delta"])
+            if payload["delta"]:
+                pieces += 1
+        if payload.get("done") is True:
+            done = True
+            reason = payload.get("finish_reason")
+        for key in ("provider", "model", "task_type", "route"):
+            if isinstance(payload.get(key), str) and payload[key]:
+                meta_keys.add(key + "=" + payload[key][:60])
+joined = "".join(text)
+print("LONG_HTTP_STATUS=%d" % status)
+print("LONG_PIECES=%d" % pieces)
+print("LONG_CHARS=%d" % len(joined))
+print("LONG_LINES=%d" % len(joined.splitlines()))
+print("LONG_DONE=%s" % ("1" if done else "0"))
+print("LONG_FINISH_REASON=%s" % (reason or "missing"))
+print("LONG_ELAPSED_S=%.2f" % (time.monotonic() - start))
+for item in sorted(meta_keys):
+    print("LONG_META=" + item)
+print("LONG_HEAD=" + joined[:160].replace("\n", " "))
+print("LONG_TAIL=" + joined[-160:].replace("\n", " "))
+PY
+cat "$long_out"
+
 dropin=/etc/systemd/system/iachat.service.d/30-router-stream.conf
 port="$(sudo -n systemctl show iachat -p ExecStart --value 2>/dev/null | grep -oE -- '--port[ =][0-9]+' | grep -oE '[0-9]+' | head -1)"
 port="${port:-8001}"
