@@ -132,6 +132,56 @@ def _router_reports_cut(result: dict) -> bool:
     return isinstance(reason, str) and reason.strip().lower() in _CUT_FINISH_REASONS
 
 
+# Explicit output-length requests, e.g. "1000 líneas" or "300 palabras".
+_LENGTH_REQUEST = re.compile(
+    r"(?i)\b(\d{1,3}(?:[.,]\d{3})+|\d{2,6})\s*"
+    r"(l[ií]neas?|lines?|palabras?|words?|caracteres?|chars?)\b"
+)
+_LENGTH_UNITS = {
+    "linea": "lines", "línea": "lines", "lineas": "lines", "líneas": "lines",
+    "line": "lines", "lines": "lines",
+    "palabra": "words", "palabras": "words", "word": "words", "words": "words",
+    "caracter": "chars", "carácter": "chars", "caracteres": "chars",
+    "char": "chars", "chars": "chars",
+}
+# Enough rounds to obey a long explicit request when each turn is cut around
+# 2000 tokens. The character cap keeps one turn from running forever.
+_LONG_ANSWER_ROUNDS = 12
+_LONG_ANSWER_MAX_CHARS = 60000
+
+
+def requested_length(task: str) -> tuple[int, str] | None:
+    """Return (number, unit) when the user asked for an explicit length."""
+    if not isinstance(task, str):
+        return None
+    match = _LENGTH_REQUEST.search(task)
+    if not match:
+        if re.search(r"(?i)\bmil\s+(l[ií]neas?|palabras?)\b", task):
+            unit = "lines" if re.search(r"(?i)\bmil\s+l[ií]neas?\b", task) else "words"
+            return 1000, unit
+        return None
+    raw, unit_word = match.group(1), match.group(2).lower()
+    try:
+        target = int(raw.replace(".", "").replace(",", ""))
+    except ValueError:
+        return None
+    unit = _LENGTH_UNITS.get(unit_word)
+    if unit is None:
+        return None
+    minimum = {"lines": 10, "words": 30, "chars": 100}[unit]
+    if target < minimum:
+        return None
+    return target, unit
+
+
+def _answer_size(answer: str, unit: str) -> int:
+    if unit == "lines":
+        return len([line for line in answer.splitlines() if line.strip()])
+    if unit == "words":
+        return len(answer.split())
+    return len(answer)
+
+
 def _join_continuation(head: str, tail: str) -> str:
     """Append the missing tail, dropping a repeated fragment of the cut text."""
     piece = tail.strip()
@@ -212,6 +262,9 @@ class RouterFirstBackend:
                 url, token, task, context, conversation, images, messages
             )
         answer = self._complete(answer, url, token, context, conversation, cut)
+        answer = self._extend_long_answer(
+            task, answer, url, token, context, conversation, on_delta
+        )
 
         # The Router answers in one pass. Verify the answer delivers the datum
         # the question asked for and ask for one directed repair when it does
@@ -428,6 +481,66 @@ class RouterFirstBackend:
         if not result.get("ok") or not isinstance(answer, str) or not answer.strip():
             raise RuntimeError(_router_failure_detail(result))
         return answer.strip(), _router_reports_cut(result)
+
+    def _extend_long_answer(self, task: str, answer: str, url: str, token: str,
+                            context: str, conversation: list[dict[str, str]],
+                            on_delta=None) -> str:
+        """Keep asking for the rest when the user asked for an explicit length.
+
+        Providers cut one answer at their output budget or stop early. If the
+        user asked for a number of lines, words or characters, IAchat asks for
+        the missing continuation until the target is reached or the cap is hit.
+        """
+        request = requested_length(task)
+        if request is None:
+            return answer
+        target, unit = request
+        label = {"lines": "líneas", "words": "palabras", "chars": "caracteres"}[unit]
+        for _ in range(_LONG_ANSWER_ROUNDS):
+            size = _answer_size(answer, unit)
+            if size >= target or len(answer) >= _LONG_ANSWER_MAX_CHARS:
+                break
+            format_rule = (
+                " Usá una oración corta por línea." if unit == "lines" else ""
+            )
+            instruction = (
+                "Continuá el texto de tu respuesta anterior exactamente donde quedó. "
+                "No repitas nada de lo ya escrito, no saludes, no resumas y no "
+                "empieces de nuevo. El usuario pidió "
+                f"{target} {label}; faltan unas {max(1, target - size)} {label}. "
+                "Escribí sólo la continuación." + format_rule
+            )
+            conv = [*conversation,
+                    {"role": "assistant", "content": answer},
+                    {"role": "user", "content": instruction}]
+            tail = ""
+            if on_delta is not None:
+                try:
+                    streamed = self._stream(
+                        url, token, instruction, context, conv, None, on_delta
+                    )
+                except RuntimeError:
+                    streamed = None
+                if streamed is not None:
+                    tail = streamed[0]
+            if not tail:
+                try:
+                    tail, _cut = self._route(
+                        url, token, instruction, context, conv, None
+                    )
+                except RuntimeError:
+                    break
+            tail = strip_control_tokens(tail)
+            if not tail:
+                break
+            head = tail.strip()[:80]
+            if head and head in answer:
+                break
+            combined = _join_continuation(answer, tail)
+            if combined == answer:
+                break
+            answer = combined
+        return answer.strip()
 
     def _complete(self, answer: str, url: str, token: str, context: str,
                   conversation: list[dict[str, str]], truncated: bool = False) -> str:

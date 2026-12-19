@@ -195,3 +195,36 @@ def test_router_stream_sends_each_piece_before_body_ends(monkeypatch):
     assert answer == "Hola mundo"
     assert events == ["Hola ", "mundo"]
     assert cut is False
+
+
+def test_explicit_length_request_is_detected():
+    from iachat.backend import requested_length
+    assert requested_length("Haceme un texto de más de 1000 líneas") == (1000, "lines")
+    assert requested_length("Escribí 300 palabras sobre el tema") == (300, "words")
+    assert requested_length("Un texto de 2.000 caracteres") == (2000, "chars")
+    assert requested_length("Contame cómo funciona") is None
+    assert requested_length("Escribí 3 líneas") is None
+
+
+def test_long_answer_continues_until_the_requested_lines(monkeypatch):
+    from iachat.backend import RouterFirstBackend
+    calls = []
+    backend = RouterFirstBackend("http://router:8010", token="t")
+
+    def fake_route(url, token, task, context, conv, images):
+        calls.append(task)
+        number = len(calls)
+        return "".join(
+            f"Línea {number}.{i} con contenido nuevo.\n" for i in range(10)
+        ), False
+
+    monkeypatch.setattr(backend, "_route", fake_route)
+    result = backend._extend_long_answer(
+        "Haceme un texto de 100 líneas",
+        "Línea inicial.\n",
+        "http://router:8010", "t", "", [],
+    )
+    lines = [line for line in result.splitlines() if line.strip()]
+    assert len(lines) >= 100
+    assert all("faltan unas" in task or "pidió" in task for task in calls)
+    assert len(calls) <= 12
