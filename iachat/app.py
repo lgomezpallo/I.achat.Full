@@ -613,6 +613,10 @@ def chat(message: MessageInput, request: Request, background_tasks: BackgroundTa
                     "lista de enlaces al final y no digas 'según los artículos "
                     "encontrados'. Usá un tono cercano y ameno, en segunda "
                     "persona, sin fórmulas de manual. "
+                    "No afirmes ni supongas características, precios, fechas ni "
+                    "compatibilidad que la evidencia no diga: si la evidencia no "
+                    "lo confirma, no lo presentes como hecho. Usá el nombre "
+                    "exacto que dio el usuario para el producto o tema. "
                     "Si la evidencia no tiene el dato puntual que se pidió "
                     "(por ejemplo una formación, un listado o un número), no "
                     "respondas con disculpas: agregá al final una única línea "
@@ -754,13 +758,16 @@ def chat(message: MessageInput, request: Request, background_tasks: BackgroundTa
                 retry_note = {"role": "system", "content":
                     "La respuesta anterior no entregaba el dato pedido, así que "
                     "se buscó otra vez. Contestá ahora con lo concreto que "
-                    "aparezca en la evidencia: no digas que te falta información, "
-                    "no pidas disculpas, no ofrezcas volver a buscar y no menciones "
-                    "búsquedas, notas ni fuentes. Ayudá de verdad: si el tema es un "
-                    "producto o una tarea, dá lo útil que sepas (para qué sirve, cómo "
-                    "se configura, qué opciones hay, qué cuidado pide, qué conviene "
-                    "revisar). Si la evidencia nueva no confirma un punto, aclaralo "
-                    "en una sola frase al final, después de dar lo que sí sabés."}
+                    "aparezca en la evidencia y usá el nombre exacto que dio el "
+                    "usuario. No pidas disculpas, no ofrezcas volver a buscar y "
+                    "no menciones búsquedas, notas ni fuentes. Ayudá de verdad: si "
+                    "el tema es un producto o una tarea, dá lo útil que la "
+                    "evidencia confirme (para qué sirve, cómo se configura, qué "
+                    "opciones hay, qué cuidado pide, qué conviene revisar). No "
+                    "afirmes ni supongas características, precios, fechas ni "
+                    "compatibilidad que la evidencia no diga. Si la evidencia "
+                    "nueva no trae el dato pedido, decí con claridad en una sola "
+                    "frase que no se pudo confirmar."}
                 try:
                     retried = _model_answer(get_backend(), [
                         *memory_context, retry_note, *recent_history,
