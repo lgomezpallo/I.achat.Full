@@ -314,8 +314,14 @@ class RouterFirstBackend:
         """
         if os.getenv("IACHAT_ROUTER_STREAM", "").strip().lower() not in _STREAM_FLAGS:
             return None
+        pieces: list[str] = []
+        final_text = ""
+        cut = False
+        # Read line by line while the answer is written: each piece must reach
+        # the browser at once, not after the whole body arrives.
         try:
-            response = httpx.post(
+            with httpx.stream(
+                "POST",
                 url + "/route",
                 headers={"Authorization": "Bearer " + token,
                          "Accept": "text/event-stream"},
@@ -329,7 +335,36 @@ class RouterFirstBackend:
                     "stream": True,
                 },
                 timeout=max(self.timeout_s, 90.0),
-            )
+            ) as response:
+                if response.status_code in (401, 403):
+                    raise RuntimeError("router_auth_rejected")
+                if response.status_code != 200:
+                    raise RuntimeError("router_http_" + str(response.status_code))
+                if "text/event-stream" not in response.headers.get("content-type", "").lower():
+                    return None
+                for line in response.iter_lines():
+                    line = line.strip()
+                    if not line.startswith("data:"):
+                        continue
+                    data = line[5:].strip()
+                    if not data or data == "[DONE]":
+                        continue
+                    try:
+                        payload = json.loads(data)
+                    except ValueError:
+                        continue
+                    if not isinstance(payload, dict):
+                        continue
+                    delta = payload.get("delta")
+                    if isinstance(delta, str) and delta:
+                        pieces.append(delta)
+                        on_delta(delta)
+                    elif isinstance(payload.get("text"), str) and payload["text"].strip():
+                        # Some Routers send the whole answer as one event.
+                        final_text = payload["text"]
+                    if payload.get("done") is True or payload.get("ok") is False:
+                        cut = _router_reports_cut(payload)
+                        break
         except httpx.TimeoutException as exc:
             raise RuntimeError("router_transport_timeout") from exc
         except httpx.ConnectError as exc:
@@ -338,26 +373,6 @@ class RouterFirstBackend:
             raise RuntimeError("router_transport_protocol") from exc
         except httpx.RequestError as exc:
             raise RuntimeError("router_transport_other") from exc
-        if response.status_code in (401, 403):
-            raise RuntimeError("router_auth_rejected")
-        if response.status_code != 200:
-            raise RuntimeError("router_http_" + str(response.status_code))
-        if "text/event-stream" not in response.headers.get("content-type", "").lower():
-            return None
-        pieces: list[str] = []
-        final_text = ""
-        cut = False
-        for payload in _sse_payloads(response.text):
-            delta = payload.get("delta")
-            if isinstance(delta, str) and delta:
-                pieces.append(delta)
-                on_delta(delta)
-            elif isinstance(payload.get("text"), str) and payload["text"].strip():
-                # Some Routers send the whole answer as one event.
-                final_text = payload["text"]
-            if payload.get("done") is True or payload.get("ok") is False:
-                cut = _router_reports_cut(payload)
-                break
         answer = "".join(pieces).strip() or final_text.strip()
         if not answer:
             raise RuntimeError("router_failed")

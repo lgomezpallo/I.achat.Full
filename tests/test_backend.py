@@ -162,3 +162,36 @@ def test_echo_detection_ignores_chat_and_real_answers():
     assert not is_echo("Tengo auriculares Xiaomi earbuds 6", "Son auriculares inalambricos.")
     assert not is_echo("Hola", "Hola")
     assert is_echo("Anda esto?", "Anda esto?")
+
+
+def test_router_stream_sends_each_piece_before_body_ends(monkeypatch):
+    # Piezas al navegador mientras el Router escribe: no al terminar todo.
+    from iachat.backend import RouterFirstBackend
+    events = []
+
+    class FakeStreamResponse:
+        status_code = 200
+        headers = {"content-type": "text/event-stream"}
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def iter_lines(self):
+            yield 'data: {"delta": "Hola "}'
+            assert events == ["Hola "]
+            yield ": comentario"
+            yield 'data: {"delta": "mundo"}'
+            yield 'data: {"done": true, "finish_reason": "stop"}'
+
+    monkeypatch.setenv("IACHAT_ROUTER_STREAM", "1")
+    monkeypatch.setattr(module.httpx, "stream", lambda *a, **k: FakeStreamResponse())
+    backend = RouterFirstBackend("http://router:8010", token="t")
+    answer, cut = backend._stream(
+        "http://router:8010", "t", "hola", "", [], None, events.append
+    )
+    assert answer == "Hola mundo"
+    assert events == ["Hola ", "mundo"]
+    assert cut is False
