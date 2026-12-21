@@ -284,6 +284,82 @@ def stats_answer(history, text: str) -> str | None:
     return f"El texto anterior tiene {words} palabras: se lee en alrededor de {whole_text} minutos (a 200 palabras por minuto)."
 
 
+# --- numeric lists ---------------------------------------------------------
+_STAT_WORD = (
+    r"(?:promedio|promedi[aá](?:r)?|media|mediana|suma|sum[aá](?:r)?|total|"
+    r"desviaci[oó]n\s+est[aá]ndar|"
+    r"varianza|m[aá]ximo|m[ií]nimo|rango|estad[ií]sticas?)"
+)
+_LIST_STATS = re.compile(
+    r"(?is)^\s*[¿¡]?\s*(?:(?:cu[aá]l\s+es|calcul[aá](?:me)?|sac[aá](?:me)?|"
+    r"dame|dec[ií]me|obten[eé]|mostr[aá](?:me)?|quiero\s+(?:el|la))\s+)?"
+    r"(?:el\s+|la\s+)?(" + _STAT_WORD + r")\s+"
+    r"(?:de\s+|entre\s+)?(?:los\s+n[uú]meros\s+|estos\s+n[uú]meros\s+|"
+    r"estas\s+cifras\s+|la\s+lista\s+)?:?\s*(.+?)\s*[?.!]*\s*$"
+)
+_LIST_NOISE = re.compile(
+    r"(?i)^(?:\s|,|;|:|\(|\)|\[|\]|y|e|m[aá]s|\+|-)+$"
+)
+
+
+def _list_stats_answer(text: str) -> str | None:
+    if not isinstance(text, str):
+        return None
+    match = _LIST_STATS.match(text)
+    if not match:
+        return None
+    metric = " ".join(match.group(1).lower().split())
+    if metric.startswith("sum"):
+        metric = "suma"
+    elif metric.startswith("promedi"):
+        metric = "promedio"
+    remainder = match.group(2).strip()
+    tokens = re.findall(r"-?\d+(?:[.,]\d+)?", remainder)
+    if len(tokens) < 2 or len(tokens) > 10000:
+        return None
+    if re.search(r"[a-záéíóúñ]", re.sub(r"(?i)\b(?:y|e|m[aá]s)\b", "", remainder)):
+        return None
+    try:
+        values = [float(token.replace(",", ".")) for token in tokens]
+    except ValueError:
+        return None
+    ordered = sorted(values)
+    count = len(values)
+    total = sum(values)
+    mean = total / count
+    middle = count // 2
+    median = ordered[middle] if count % 2 else (ordered[middle - 1] + ordered[middle]) / 2
+    variance = sum((value - mean) ** 2 for value in values) / count
+    deviation = variance ** 0.5
+    inputs = ", ".join(_format_number(value) for value in values)
+    values_label = f"{count} valores"
+    if metric in ("suma", "total"):
+        return f"La suma de {inputs} es {_format_number(total)}."
+    if metric in ("promedio", "media"):
+        return f"El promedio de {inputs} es {_format_number(mean)} ({values_label})."
+    if metric == "mediana":
+        return f"La mediana de {inputs} es {_format_number(median)} ({values_label})."
+    if metric == "máximo":
+        return f"El máximo de {inputs} es {_format_number(ordered[-1])}."
+    if metric == "mínimo":
+        return f"El mínimo de {inputs} es {_format_number(ordered[0])}."
+    if metric == "rango":
+        return f"El rango de {inputs} es {_format_number(ordered[-1] - ordered[0])}."
+    if metric == "desviación estándar":
+        return (
+            f"La desviación estándar poblacional de {inputs} es "
+            f"{_format_number(deviation)} ({values_label})."
+        )
+    if metric == "varianza":
+        return f"La varianza poblacional de {inputs} es {_format_number(variance)} ({values_label})."
+    return (
+        f"Para {inputs} ({values_label}): suma {_format_number(total)}; "
+        f"promedio {_format_number(mean)}; mediana {_format_number(median)}; "
+        f"mínimo {_format_number(ordered[0])}; máximo {_format_number(ordered[-1])}; "
+        f"desviación estándar {_format_number(deviation)}."
+    )
+
+
 # --- shared entry points --------------------------------------------------
 
 def is_tool_request(text: str) -> bool:
@@ -296,8 +372,10 @@ def is_tool_request(text: str) -> bool:
         or _DAYS_QUESTION.search(text)
         or _AGE_QUESTION.search(text)
         or (_STATS_QUESTION.search(text) and not _EDIT_VERBS.search(text))
+        or _list_stats_answer(text)
     )
 
 
 def local_tool_answer(history, text: str, now: datetime | None = None) -> str | None:
-    return calc_answer(text) or date_answer(text, now=now) or stats_answer(history, text)
+    return (calc_answer(text) or _list_stats_answer(text)
+            or date_answer(text, now=now) or stats_answer(history, text))
