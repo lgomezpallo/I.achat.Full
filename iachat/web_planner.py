@@ -256,12 +256,20 @@ def plan_web_lookup(
     question = message.strip()
     if not question or has_attachments:
         return WebLookupPlan("answer", reason="empty_or_attachment")
+    url_match = re.search(r"https?://\S+", question, re.IGNORECASE)
+    if url_match:
+        url = url_match.group(0).rstrip(").,;:!?]>}")
+        return WebLookupPlan("search", url, "user_url")
     if SELF_CONTAINED_TRANSFORMATION.match(question):
         return WebLookupPlan("answer", reason="self_contained_text")
     if is_word_count_question(question):
         return WebLookupPlan("answer", reason="word_count")
     if is_tool_request(question):
         return WebLookupPlan("answer", reason="local_tool")
+    url_match = re.search(r"https?://\S+", question, re.IGNORECASE)
+    if url_match:
+        url = url_match.group(0).rstrip(").,;:!?]}>")
+        return WebLookupPlan("search", url, "user_url")
     if CONVERSATIONAL_CHECK.match(question) and not (
         needs_current_information(question) or EXPLICIT_SEARCH.search(question)
     ):

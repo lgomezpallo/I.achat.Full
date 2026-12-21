@@ -663,7 +663,10 @@ def chat(message: MessageInput, request: Request, background_tasks: BackgroundTa
                     "volver a preguntar. Esa línea nunca es para el usuario."})
                 fetch_started = time.monotonic()
                 questions = split_independent_search_questions(message.text)
-                queries = questions if len(questions) > 1 else [lookup.query]
+                if lookup.reason == "user_url":
+                    queries = [lookup.query]
+                else:
+                    queries = questions if len(questions) > 1 else [lookup.query]
                 evidence_parts = []
                 source_groups = []
                 for query in queries[:2]:
