@@ -10,6 +10,7 @@ import re
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
+from .py_tool import has_python_request, python_answer
 from .word_count import target_text
 
 _MONTH_NAMES = ("enero", "febrero", "marzo", "abril", "mayo", "junio", "julio",
@@ -373,9 +374,10 @@ def is_tool_request(text: str) -> bool:
         or _AGE_QUESTION.search(text)
         or (_STATS_QUESTION.search(text) and not _EDIT_VERBS.search(text))
         or _list_stats_answer(text)
+        or has_python_request(text)
     )
 
 
 def local_tool_answer(history, text: str, now: datetime | None = None) -> str | None:
-    return (calc_answer(text) or _list_stats_answer(text)
+    return (python_answer(text) or calc_answer(text) or _list_stats_answer(text)
             or date_answer(text, now=now) or stats_answer(history, text))
