@@ -190,18 +190,17 @@ def test_chat_does_not_keep_an_answer_that_only_says_it_depends(monkeypatch):
 
 
 def test_chat_keeps_searching_until_the_answer_says_something(monkeypatch):
-    """One failed retry is not the end: a second search with more detail runs."""
+    """One extra search is enough to recover a hedged answer; no long chain."""
     searches = []
     question = "Tengo los auriculares Xiaomi earbuds 6"
     client = _client(monkeypatch, [
         "No tengo información verificada sobre ese modelo.",
-        "No pude confirmar los detalles del modelo.",
         "Se emparejan desde la app, el estuche carga por USB-C y la batería ronda "
         "las 30 horas con estuche. Limpiá la rejilla cada tanto.",
     ], searches)
     response = client.post("/api/chat", json={"text": question})
     assert response.status_code == 200
-    assert searches == [question, question, widen_query(question, 2)]
+    assert searches == [question, question]
     answer = response.json()["answer"]
     assert "USB-C" in answer and "No pude confirmar" not in answer
 

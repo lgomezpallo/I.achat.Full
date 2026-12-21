@@ -64,6 +64,10 @@ header{height:62px;min-height:62px;display:flex;align-items:center;justify-conte
 .toast.error{border-color:#b4525f}
 .toast button{background:transparent;color:var(--accent);font-weight:650;white-space:nowrap}
 .toast .dismiss{color:var(--muted);font-size:17px;line-height:1;padding:0 1px}
+.sources{margin-top:6px;font-size:12px;color:var(--muted);line-height:1.6;display:flex;flex-wrap:wrap;gap:4px 10px;align-items:baseline}
+.sources strong{font-weight:600}
+.sources a{color:var(--accent);text-decoration:none;max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sources a:hover{text-decoration:underline}
 </style></head><body>
 <div class="shell">
 <header><button id="history" class="iconbtn" aria-label="Conversaciones" title="Conversaciones"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h11"/></svg></button><div class="brand"><strong>IAchat</strong><small>Tu espacio de ideas</small></div><button id="find" class="iconbtn" aria-label="Buscar en esta conversación" title="Buscar en este chat"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.4"/><path d="M15.8 15.8 20 20"/></svg></button><button id="settings" class="iconbtn" aria-label="Opciones" title="Opciones"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12.2 2h-.4a2 2 0 0 0-2 2v.1a2 2 0 0 1-1 1.8l-.4.2a2 2 0 0 1-2 0l-.2-.1a2 2 0 0 0-2.7.8l-.2.3a2 2 0 0 0 .7 2.7l.2.1a2 2 0 0 1 1 1.7v.5a2 2 0 0 1-1 1.7l-.2.1a2 2 0 0 0-.7 2.8l.2.3a2 2 0 0 0 2.7.8l.2-.1a2 2 0 0 1 2 0l.3.2a2 2 0 0 1 1 1.8v.1a2 2 0 0 0 2 2h.5a2 2 0 0 0 2-2v-.1a2 2 0 0 1 1-1.8l.4-.2a2 2 0 0 1 2 0l.2.1a2 2 0 0 0 2.7-.8l.2-.3a2 2 0 0 0-.7-2.8l-.2-.1a2 2 0 0 1-1-1.7v-.5a2 2 0 0 1 1-1.7l.2-.1a2 2 0 0 0 .7-2.7l-.2-.3a2 2 0 0 0-2.7-.8l-.2.1a2 2 0 0 1-2 0l-.4-.2a2 2 0 0 1-1-1.8V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg></button><button id="new" class="iconbtn" aria-label="Nuevo chat" title="Nuevo chat"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/><path d="M12.5 8v7.4M8.8 11.7h7.4"/></svg></button></header>
@@ -209,6 +213,17 @@ function addResponseTiming(node,elapsedMs,completedAt){
 function addAssistantMetadata(node,elapsedMs,completedAt){
  var when=completedAt instanceof Date?completedAt:new Date(completedAt);
  if(Number.isFinite(elapsedMs)&&elapsedMs>=0&&!Number.isNaN(when.getTime()))addResponseTiming(node,elapsedMs,when);
+}
+function addSources(node,sources){
+ if(!node||!Array.isArray(sources)||!sources.length)return;
+ var box=document.createElement('div');box.className='sources';
+ var label=document.createElement('strong');label.textContent='Fuentes:';box.appendChild(label);
+ sources.slice(0,3).forEach(function(source){
+  if(!source||typeof source.url!=='string'||source.url.indexOf('https://')!==0)return;
+  var link=document.createElement('a');link.href=source.url;link.target='_blank';link.rel='noopener noreferrer';link.textContent=(typeof source.title==='string'&&source.title.trim())?source.title.trim():source.url;
+  box.appendChild(link)
+ });
+ if(box.children.length>1)node.appendChild(box)
 }
 function reset(){clearFileMode();conversationId=null;messages.innerHTML='<div class="empty" id="empty">¿En qué te puedo ayudar?</div>';input.value='';loadDraft();drawer.classList.remove('open');settingsDrawer.classList.remove('open');}
 var searchTimer, searchSequence=0;
@@ -441,7 +456,7 @@ var stage='reading_files';var accepted=false;try{payload.attachments=await Promi
 var lastMessage=Array.isArray(d.history)?d.history[d.history.length-1]:{};
 addAssistantMetadata(responseNode,
  Number.isFinite(lastMessage.elapsed_ms)?lastMessage.elapsed_ms:performance.now()-requestStartedAt,
- lastMessage.completed_at||new Date().toISOString());refreshMessageActions();syncUsage().catch(function(){})}
+ lastMessage.completed_at||new Date().toISOString());addSources(responseNode,d.web_sources||[]);refreshMessageActions();syncUsage().catch(function(){})}
 catch(err){
  activeController=null;stopWaiting(waiting);
  if(err&&err.name==='AbortError'){
@@ -480,7 +495,7 @@ async function openConversation(id,highlightIndex,term){
   if(r.status===401){showLogin();return}
   if(!r.ok)throw Error('No se pudo recuperar la conversación');
   var d=await r.json();conversationId=id;messages.replaceChildren();
-  if(!d.history.length)reset();else d.history.forEach(function(m){var node=add(m.role,m.content);if(m.role==='assistant')addAssistantMetadata(node,m.elapsed_ms,m.completed_at)});
+  if(!d.history.length)reset();else d.history.forEach(function(m){var node=add(m.role,m.content);if(m.role==='assistant'){addAssistantMetadata(node,m.elapsed_ms,m.completed_at);addSources(node,m.web_sources||[])}});
   refreshMessageActions();drawer.classList.remove('open');loadDraft();
   if(Number.isInteger(highlightIndex))highlightMessage(highlightIndex)
  }catch(e){add('assistant',String(e.message||e),true)}

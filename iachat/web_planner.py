@@ -11,6 +11,7 @@ from typing import Literal, Mapping, Sequence
 
 from .web_search import needs_current_information
 from .word_count import is_word_count_question
+from .tools import is_tool_request
 
 MAX_SEARCH_QUERY = 300
 
@@ -259,6 +260,8 @@ def plan_web_lookup(
         return WebLookupPlan("answer", reason="self_contained_text")
     if is_word_count_question(question):
         return WebLookupPlan("answer", reason="word_count")
+    if is_tool_request(question):
+        return WebLookupPlan("answer", reason="local_tool")
     if CONVERSATIONAL_CHECK.match(question) and not (
         needs_current_information(question) or EXPLICIT_SEARCH.search(question)
     ):

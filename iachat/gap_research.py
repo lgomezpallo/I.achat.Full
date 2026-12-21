@@ -156,7 +156,9 @@ def followup_query(question: str, answer: str) -> str:
     # searching cannot supply a written piece when the evidence is only snippets.
     from .web_planner import is_general_content_request
     from .word_count import is_word_count_question
-    if is_general_content_request(question) or is_word_count_question(question):
+    from .tools import is_tool_request
+    if (is_general_content_request(question) or is_word_count_question(question)
+            or is_tool_request(question)):
         return ""
     # A placeholder marker still says the evidence was not enough.
     if explicit or admits_missing_detail(answer, question):
@@ -166,7 +168,7 @@ def followup_query(question: str, answer: str) -> str:
 
 # Each extra search costs one search plus one full answer. Two is enough to
 # recover a missing datum without making the user wait through a long chain.
-MAX_EXTRA_SEARCHES = 2
+MAX_EXTRA_SEARCHES = 1
 
 
 def more_useful(candidate: str, current: str) -> bool:

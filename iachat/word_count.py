@@ -38,6 +38,11 @@ def count_words(text: str) -> int:
     return len((text or "").split())
 
 
+def target_text(history, text: str) -> str:
+    """The previous text a follow-up question refers to (answer or user message)."""
+    return _target(history, text)[1]
+
+
 def _target(history, text: str) -> tuple[str, str]:
     """The previous text the question refers to: the answer or the user's message."""
     role = "user" if _USER_OWN.search(text or "") else "assistant"

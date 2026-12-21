@@ -15,7 +15,8 @@ def test_timing_is_not_added_to_error_messages():
 
 
 def test_timing_rehydrates_from_history_metadata():
-    assert "if(m.role==='assistant')addAssistantMetadata(node,m.elapsed_ms,m.completed_at)" in HTML
+    assert "if(m.role==='assistant'){addAssistantMetadata(node,m.elapsed_ms,m.completed_at);addSources(node,m.web_sources||[])}" in HTML
+    assert "addSources(responseNode,d.web_sources||[])" in HTML
     assert "lastMessage.completed_at||new Date().toISOString()" in HTML
 
 

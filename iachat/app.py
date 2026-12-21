@@ -518,6 +518,16 @@ def chat(message: MessageInput, request: Request, background_tasks: BackgroundTa
                        {"role": "assistant", "content": counted}]
             _save_chat_history(conversation_id, updated, owner, message.project.strip())
             return MessageOutput(conversation_id=conversation_id, answer=counted, history=updated)
+    # Exact local tools: calculator, dates and text statistics. They do not
+    # call the model or the web; the result is verified by IAchat itself.
+    if message.text.strip() and not message.attachments and not regen and not edit_last:
+        from .tools import local_tool_answer
+        tool_answer = local_tool_answer(history, message.text)
+        if tool_answer:
+            updated = [*history, {"role": "user", "content": message.text},
+                       {"role": "assistant", "content": tool_answer}]
+            _save_chat_history(conversation_id, updated, owner, message.project.strip())
+            return MessageOutput(conversation_id=conversation_id, answer=tool_answer, history=updated)
     # Structured records persist per authenticated user across conversations.
     # This path precedes one-off file generation; explicit downloadable-file
     # requests continue through the existing file tool unchanged.
