@@ -155,7 +155,8 @@ def followup_query(question: str, answer: str) -> str:
     # A request for a text or explanation uses the model's knowledge: more
     # searching cannot supply a written piece when the evidence is only snippets.
     from .web_planner import is_general_content_request
-    if is_general_content_request(question):
+    from .word_count import is_word_count_question
+    if is_general_content_request(question) or is_word_count_question(question):
         return ""
     # A placeholder marker still says the evidence was not enough.
     if explicit or admits_missing_detail(answer, question):

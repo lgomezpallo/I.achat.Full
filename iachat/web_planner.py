@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from typing import Literal, Mapping, Sequence
 
 from .web_search import needs_current_information
+from .word_count import is_word_count_question
 
 MAX_SEARCH_QUERY = 300
 
@@ -256,6 +257,8 @@ def plan_web_lookup(
         return WebLookupPlan("answer", reason="empty_or_attachment")
     if SELF_CONTAINED_TRANSFORMATION.match(question):
         return WebLookupPlan("answer", reason="self_contained_text")
+    if is_word_count_question(question):
+        return WebLookupPlan("answer", reason="word_count")
     if CONVERSATIONAL_CHECK.match(question) and not (
         needs_current_information(question) or EXPLICIT_SEARCH.search(question)
     ):
