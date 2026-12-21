@@ -266,10 +266,6 @@ def plan_web_lookup(
         return WebLookupPlan("answer", reason="word_count")
     if is_tool_request(question):
         return WebLookupPlan("answer", reason="local_tool")
-    url_match = re.search(r"https?://\S+", question, re.IGNORECASE)
-    if url_match:
-        url = url_match.group(0).rstrip(").,;:!?]}>")
-        return WebLookupPlan("search", url, "user_url")
     if CONVERSATIONAL_CHECK.match(question) and not (
         needs_current_information(question) or EXPLICIT_SEARCH.search(question)
     ):
