@@ -528,6 +528,15 @@ def chat(message: MessageInput, request: Request, background_tasks: BackgroundTa
                        {"role": "assistant", "content": tool_answer}]
             _save_chat_history(conversation_id, updated, owner, message.project.strip())
             return MessageOutput(conversation_id=conversation_id, answer=tool_answer, history=updated)
+    # Exact answers about attached tables (rows, columns, sums) without model.
+    if message.attachments and document_context and not regen and not edit_last:
+        from .table_tool import local_table_answer
+        table_answer = local_table_answer(document_context, message.text)
+        if table_answer:
+            updated = [*history, {"role": "user", "content": visible_text},
+                       {"role": "assistant", "content": table_answer}]
+            _save_chat_history(conversation_id, updated, owner, message.project.strip())
+            return MessageOutput(conversation_id=conversation_id, answer=table_answer, history=updated)
     # Structured records persist per authenticated user across conversations.
     # This path precedes one-off file generation; explicit downloadable-file
     # requests continue through the existing file tool unchanged.
