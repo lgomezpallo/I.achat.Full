@@ -528,6 +528,22 @@ def chat(message: MessageInput, request: Request, background_tasks: BackgroundTa
                        {"role": "assistant", "content": tool_answer}]
             _save_chat_history(conversation_id, updated, owner, message.project.strip())
             return MessageOutput(conversation_id=conversation_id, answer=tool_answer, history=updated)
+    # Calculations in words with concrete numbers: the model writes a short
+    # Python snippet and IAchat runs it in the same safe sandbox, so the
+    # number is exact. If code or data is missing, the normal flow continues.
+    if message.text.strip() and not message.attachments and not regen and not edit_last:
+        from .py_tool import looks_like_python_math, model_python_answer
+        if looks_like_python_math(message.text):
+            try:
+                py_answer = model_python_answer(get_backend(), message.text, history[-4:])
+            except Exception:
+                logger.warning("IACHAT_PY_MODEL_FAILED")
+                py_answer = None
+            if py_answer:
+                updated = [*history, {"role": "user", "content": message.text},
+                           {"role": "assistant", "content": py_answer}]
+                _save_chat_history(conversation_id, updated, owner, message.project.strip())
+                return MessageOutput(conversation_id=conversation_id, answer=py_answer, history=updated)
     # Exact answers about attached tables (rows, columns, sums) without model.
     if message.attachments and document_context and not regen and not edit_last:
         from .table_tool import local_table_answer

@@ -1,5 +1,8 @@
 """Safe execution of explicit Python snippets for exact calculations."""
-from iachat.py_tool import extract_python_code, has_python_request, python_answer, run_python
+from iachat.py_tool import (
+    extract_python_code, has_python_request, looks_like_python_math,
+    model_python_answer, python_answer, run_python,
+)
 from iachat.tools import is_tool_request, local_tool_answer
 from iachat.web_planner import plan_web_lookup
 
@@ -47,3 +50,47 @@ def test_python_requests_skip_web_search():
     assert is_tool_request("python: sum(range(101))")
     plan = plan_web_lookup("python: sum(range(101))")
     assert plan.action == "answer" and plan.reason == "local_tool"
+
+
+class _FakeBackend:
+    def __init__(self, reply):
+        self.reply = reply
+        self.calls = []
+
+    def answer(self, messages):
+        self.calls.append(messages)
+        return self.reply
+
+
+def test_word_request_with_numbers_triggers_model_code():
+    assert looks_like_python_math(
+        "calculá el interés compuesto de 1000 al 5% mensual durante 12 meses"
+    )
+    assert looks_like_python_math("¿cuántas combinaciones hay de 5 cartas de una baraja de 52?")
+    assert not looks_like_python_math("explicá qué es el interés compuesto")
+    assert not looks_like_python_math("hola, ¿cómo estás?")
+    assert not looks_like_python_math("convertir 100 dólares a euros según https://example.com")
+
+
+def test_model_written_code_is_executed_exactly():
+    backend = _FakeBackend(
+        "```python\nprint(round(1000 * (1.05 ** 12), 2))\n```"
+    )
+    answer = model_python_answer(
+        backend, "calculá el interés compuesto de 1000 al 5% mensual durante 12 meses"
+    )
+    assert answer.startswith("Resultado: 1795.86")
+    assert "```python" in answer and "1.05 ** 12" in answer
+
+
+def test_model_fallbacks_keep_the_normal_flow():
+    request = "calculá el interés de 1000 al 5%"
+    assert model_python_answer(_FakeBackend("SIN_CODIGO"), request) is None
+    assert model_python_answer(_FakeBackend("```python\nimport os\n```"), request) is None
+    assert model_python_answer(_FakeBackend("no es codigo"), request) is None
+
+    class Broken:
+        def answer(self, messages):
+            raise RuntimeError("router_unavailable")
+
+    assert model_python_answer(Broken(), request) is None
