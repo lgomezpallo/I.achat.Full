@@ -40,7 +40,7 @@ class Section:
 
 
 _ANALYSIS_VERB = re.compile(
-    r"(?i)\b(?:analiz\w*|an[aá]lisis|resum\w*|sinteti\w*|s[íi]ntesis|"
+    r"(?i)\b(?:analiz\w*|analic\w*|an[aá]lisis|resum\w*|sinteti\w*|s[íi]ntesis|"
     r"desglos\w*|examin\w*|estudi\w*|informe\s+de\s+lectura|"
     r"analy[sz]\w*|summari[sz]\w*)\b"
 )
@@ -99,6 +99,73 @@ _NUMBER_HEADING = re.compile(
     r"^(?:cap[ií]tulo|chapter|parte|part|libro|book)[ \t]+" + _NUMBER_WORD + r"\.?$",
     re.IGNORECASE,
 )
+
+
+_ORDINAL_CHAPTERS = {
+    "primer": 1, "primero": 1, "primera": 1,
+    "segundo": 2, "segunda": 2,
+    "tercer": 3, "tercero": 3, "tercera": 3,
+    "cuarto": 4, "cuarta": 4,
+    "quinto": 5, "quinta": 5,
+    "sexto": 6, "sexta": 6,
+    "septimo": 7, "séptimo": 7, "septima": 7, "séptima": 7,
+    "octavo": 8, "octava": 8,
+    "noveno": 9, "novena": 9,
+    "decimo": 10, "décimo": 10, "decima": 10, "décima": 10,
+    "uno": 1, "dos": 2, "tres": 3, "cuatro": 4, "cinco": 5,
+    "seis": 6, "siete": 7, "ocho": 8, "nueve": 9, "diez": 10,
+}
+_CHAPTER_WORD = r"(?:cap[ií]tulo|chapter|parte|part)"
+_CHAPTER_SELECT = re.compile(
+    r"(?i)\b" + _CHAPTER_WORD + r"\s+(?:n[°º]\s*)?"
+    r"(\d{1,3}|[ivxlcdm]{1,6}|[a-záéíóúüñ]+)\b"
+)
+_ORDINAL_BEFORE = re.compile(
+    r"(?i)\b(primer[oa]?|segund[oa]|tercer[oa]|cuart[oa]|quint[oa]|sext[oa]|"
+    r"s[ée]ptim[oa]|octav[oa]|noven[oa]|d[ée]cim[oa])\s+" + _CHAPTER_WORD + r"\b"
+)
+_LAST_CHAPTER = re.compile(r"(?i)\b(?:[uú]ltimo|[uú]ltima)\s+" + _CHAPTER_WORD + r"\b")
+_ROMAN = {"i": 1, "v": 5, "x": 10, "l": 50, "c": 100, "d": 500, "m": 1000}
+
+
+def _roman_to_int(value: str) -> int:
+    total = 0
+    previous = 0
+    for char in reversed(value):
+        current = _ROMAN.get(char, 0)
+        if current < previous:
+            total -= current
+        else:
+            total += current
+            previous = current
+    return total
+
+
+def requested_chapter(focus: str):
+    """Chapter number, or 'last', asked for in the focus text; else None."""
+    text = " ".join(str(focus or "").split())
+    if not text:
+        return None
+    if _LAST_CHAPTER.search(text):
+        return "last"
+    match = _ORDINAL_BEFORE.search(text)
+    if match:
+        value = _ORDINAL_CHAPTERS.get(match.group(1).lower())
+        if value:
+            return value
+    for match in _CHAPTER_SELECT.finditer(text):
+        token = match.group(1).lower()
+        if token.isdigit():
+            number = int(token)
+            if 1 <= number <= 300:
+                return number
+        elif token in _ORDINAL_CHAPTERS:
+            return _ORDINAL_CHAPTERS[token]
+        elif re.fullmatch(r"[ivxlcdm]{1,6}", token):
+            number = _roman_to_int(token)
+            if number > 0:
+                return number
+    return None
 
 
 def _heading_title(line: str) -> str | None:
@@ -267,8 +334,6 @@ def analyze_text(backend, name: str, text: str, focus: str = "",
     if not source:
         raise AnalysisError("analysis_empty_text")
     safe_name = _document_name(name)
-    total_chars = len(source)
-    total_words = len(source.split())
     working = source[:MAX_INPUT_CHARS]
     sections, has_chapters = split_chapters(working)
     if not has_chapters:
@@ -278,6 +343,17 @@ def analyze_text(backend, name: str, text: str, focus: str = "",
             Section(title="Parte " + str(number), text=piece)
             for number, piece in enumerate(pieces, 1)
         ]
+    chapter_selected = False
+    if has_chapters:
+        wanted = requested_chapter(focus)
+        if wanted is not None:
+            target = len(sections) - 1 if wanted == "last" else int(wanted) - 1
+            if 0 <= target < len(sections):
+                sections = [sections[target]]
+                chapter_selected = True
+    scoped_text = "\n".join(section.text for section in sections)
+    total_chars = len(scoped_text)
+    total_words = len(scoped_text.split())
     budget = max(1, min(int(max_chunks or MAX_CHUNKS), MAX_CHUNKS))
     pending: list[tuple[int, str, str]] = []
     counts: list[int] = []
@@ -287,7 +363,7 @@ def analyze_text(backend, name: str, text: str, focus: str = "",
         for chunk in chunks:
             pending.append((index, section.title, chunk))
     selected = pending[:budget]
-    partial = len(pending) > budget or total_chars > len(working)
+    partial = len(pending) > budget or (not chapter_selected and len(source) > len(working))
     grouped: dict[int, list[str]] = {}
     for index, title, chunk in selected:
         note = _chunk_summary(backend, safe_name, title, chunk, focus)
@@ -371,7 +447,10 @@ def analysis_answer(result: dict, file_info: dict | None = None) -> str:
 
 def analysis_filename(source_name: str) -> str:
     base = _document_name(source_name)
-    base = re.sub(r"\.(?:txt|md|csv|json|html|pdf|docx|xlsx)$", "", base, flags=re.I)
+    base = re.sub(
+        r"\.(?:txt|md|csv|json|html|htm|xml|yaml|yml|epub|pdf|docx|xlsx|pptx|"
+        r"odt|ods|odp|rtf)$", "", base, flags=re.I,
+    )
     stem = re.sub(r"[^\w .()\-]+", "-", base, flags=re.UNICODE).strip(" .-") or "documento"
     head = "analisis-"
     room = max(1, 80 - len(head) - len(".md"))

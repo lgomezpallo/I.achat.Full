@@ -15,6 +15,7 @@ from iachat.long_text_tool import (
     analysis_request,
     analyze_text,
     inline_analysis_text,
+    requested_chapter,
     split_chapters,
 )
 from iachat.store import ConversationStore
@@ -37,9 +38,14 @@ class AnalysisBackend:
 
 def test_analysis_requests_are_explicit_orders():
     assert analysis_request("Analizá este capítulo por capítulos")
+    assert analysis_request("Quiero que analices el primer capítulo del libro")
     assert analysis_request("resumí este libro completo")
     assert analysis_request("hacé un análisis profundo del documento")
     assert analysis_request("capítulo por capítulo, decime qué pasa")
+    assert requested_chapter("Quiero que analices el primer capítulo del libro") == 1
+    assert requested_chapter("analizá el capítulo 2") == 2
+    assert requested_chapter("resumí el último capítulo") == "last"
+    assert requested_chapter("capítulo por capítulo") is None
     for text in (
         "¿Qué es el análisis de textos?",
         "¿Cómo analizar un capítulo?",
@@ -129,6 +135,23 @@ def test_analyze_text_bounds_chunks_and_reports_partial_coverage():
     assert "**Parte 1**" in analysis_markdown(result)
 
 
+def test_analyze_text_focuses_requested_chapter_only():
+    backend = AnalysisBackend()
+    body = "Contenido narrativo del capítulo. " * 15
+    text = "".join(
+        "Capítulo " + str(number) + "\n" + body + "\n\n" for number in (1, 2, 3)
+    )
+    result = analyze_text(
+        backend, "libro.pdf", text,
+        focus="Quiero que analices el primer capítulo del libro",
+    )
+    assert [s["title"] for s in result["sections"]] == ["Capítulo 1"]
+    assert result["chunks_used"] == 1 and len(backend.calls) == 2
+    assert "Capítulo 2" not in backend.calls[0][0]["content"]
+    assert "Capítulo 2" not in backend.calls[-1][0]["content"]
+    assert result["partial"] is False
+
+
 def test_analyze_text_provider_failures_and_empty_input():
     class Broken:
         def answer(self, messages, images=None):
@@ -208,6 +231,57 @@ def test_chat_analyzes_long_attached_book_beyond_chat_limit(monkeypatch, tmp_pat
     assert download.status_code == 200
     assert "Descargar análisis" not in download.text
     assert "3. **Capítulo 3**" in download.text
+
+
+def test_upload_without_text_inherits_previous_analysis_request(monkeypatch, tmp_path):
+    backend = AnalysisBackend()
+    workspace = _chat_setup(monkeypatch, tmp_path, backend)
+    store = app_module.store
+    store.put("cid-analisis", [
+        {"role": "user", "content": "Quiero que analices el primer capítulo del libro"},
+        {"role": "assistant", "content": "Pasame el texto y lo analizo."},
+    ], "admin", "")
+    body = ("Texto narrativo con un detalle distintivo del capítulo. " * 120).strip() + "\n\n"
+    book = "".join(
+        "Capítulo " + str(number) + "\nMARCADOR " + str(number) + " " + body
+        for number in (1, 2, 3)
+    )
+    assert len(book) > 18_000
+    response = client.post("/api/chat", json={
+        "conversation_id": "cid-analisis",
+        "text": "",
+        "attachments": [{
+            "name": "libro.txt",
+            "content_base64": base64.b64encode(book.encode()).decode(),
+        }],
+    })
+    assert response.status_code == 200, response.text
+    answer = response.json()["answer"]
+    assert "Análisis de «libro.txt»" in answer
+    assert "Capítulo 1" in answer and "Capítulo 3" not in answer
+    assert workspace.list("admin")[0]["name"] == "analisis-libro.md"
+    # The follow-up question keeps the book text and the no-invention rule.
+    followup = client.post("/api/chat", json={
+        "conversation_id": "cid-analisis",
+        "text": "Detallalo un poco más. Personajes, relatos, algún diálogo.",
+    })
+    assert followup.status_code == 200, followup.text
+    last_call = backend.calls[-1]
+    assert all(set(message) == {"role", "content"} for message in last_call)
+    assert any("No inventes citas" in message["content"] for message in last_call)
+    assert "MARCADOR 1" in last_call[-1]["content"]
+    assert "Contenido de archivos adjuntos" in last_call[-1]["content"]
+
+
+def test_conversation_document_context_is_bounded_and_deleted(monkeypatch, tmp_path):
+    store = ConversationStore(str(tmp_path / "docs.db"))
+    store.put("c-doc", [{"role": "user", "content": "hola"}], "alice", "")
+    store.save_document_context("c-doc", "alice", "Texto del libro. " * 30_000)
+    saved = store.document_context("c-doc", "alice")
+    assert saved.startswith("Texto del libro.") and len(saved) == 240_000
+    assert store.document_context("c-doc", "other") == ""
+    assert store.delete("c-doc", "alice") is True
+    assert store.document_context("c-doc", "alice") == ""
 
 
 def test_chat_analyzes_long_pasted_text_without_attachment(monkeypatch, tmp_path):

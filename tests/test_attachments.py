@@ -125,6 +125,20 @@ class AttachmentsTest(unittest.TestCase):
         with self.assertRaises(AttachmentError):
             extract([file("roto.epub", b"no-es-zip")])
 
+    def test_epub_toc_labels_become_chapter_headings(self):
+        import io
+        import zipfile
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w") as archive:
+            archive.writestr("mimetype", "application/epub+zip")
+            archive.writestr("META-INF/container.xml", '<?xml version="1.0"?><container xmlns="urn:oasis:names:tc:opendocument:xmlns:container" version="1.0"><rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>')
+            archive.writestr("OEBPS/content.opf", '<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" version="2.0"><manifest><item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/><item id="c1" href="cap1.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="c1"/></spine></package>')
+            archive.writestr("OEBPS/toc.ncx", '<?xml version="1.0"?><ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1"><navMap><navPoint id="n1"><navLabel><text>Capítulo 1</text></navLabel><content src="cap1.xhtml"/></navPoint></navMap></ncx>')
+            archive.writestr("OEBPS/cap1.xhtml", '<html><body><p>Había una vez un texto sin encabezado.</p></body></html>')
+        text, _ = extract([file("conindice.epub", buffer.getvalue())])
+        self.assertIn("## Capítulo 1", text)
+        self.assertIn("Había una vez un texto sin encabezado.", text)
+
     def test_max_three(self):
         with self.assertRaises(AttachmentError):
             extract([file("a.txt", b"a")] * 4)

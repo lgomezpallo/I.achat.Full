@@ -145,9 +145,36 @@ def _odf_text(zf):
     return "\n".join(lines[:5000])
 
 
-def _epub_spine(zf):
+class _LinkParser(HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.links = []
+        self.href = None
+        self.parts = []
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "a":
+            self.href = dict(attrs).get("href")
+            self.parts = []
+
+    def handle_data(self, data):
+        if self.href is not None:
+            self.parts.append(data)
+
+    def handle_endtag(self, tag):
+        if tag == "a" and self.href is not None:
+            label = " ".join("".join(self.parts).split())
+            if label:
+                self.links.append((self.href, label))
+            self.href = None
+            self.parts = []
+
+
+def _epub_structure(zf):
     names = set(zf.namelist())
     order = []
+    toc = {}
+    manifest = {}
     try:
         container = ElementTree.fromstring(zf.read("META-INF/container.xml"))
         opf_path = None
@@ -159,29 +186,71 @@ def _epub_spine(zf):
         if opf_path and opf_path in names:
             opf_dir = posixpath.dirname(opf_path)
             opf = ElementTree.fromstring(zf.read(opf_path))
-            manifest = {}
             for element in opf.iter():
                 if element.tag.rsplit("}", 1)[-1] == "item":
                     item_id = element.attrib.get("id")
                     href = element.attrib.get("href")
                     if item_id and href:
                         path = posixpath.normpath(posixpath.join(opf_dir, unquote(href.split("#")[0])))
-                        manifest[item_id] = path
+                        manifest[item_id] = (
+                            path, element.attrib.get("media-type", ""),
+                            element.attrib.get("properties", ""),
+                        )
             for element in opf.iter():
                 if element.tag.rsplit("}", 1)[-1] == "itemref":
-                    path = manifest.get(element.attrib.get("idref"))
-                    if path and path in names and path not in order:
-                        order.append(path)
+                    entry = manifest.get(element.attrib.get("idref"))
+                    if entry and entry[0] in names and entry[0] not in order:
+                        order.append(entry[0])
+            ncx_path = next(
+                (path for path, media, _ in manifest.values()
+                 if "dtbncx" in media or path.lower().endswith(".ncx")), None,
+            )
+            if ncx_path and ncx_path in names:
+                try:
+                    ncx = ElementTree.fromstring(zf.read(ncx_path))
+                    for point in ncx.iter():
+                        if point.tag.rsplit("}", 1)[-1] != "navPoint":
+                            continue
+                        label = ""
+                        src = ""
+                        for child in point.iter():
+                            tag = child.tag.rsplit("}", 1)[-1]
+                            if tag == "navLabel":
+                                label = " ".join("".join(child.itertext()).split())
+                            elif tag == "content":
+                                src = child.attrib.get("src", "")
+                        if label and src:
+                            target = posixpath.normpath(posixpath.join(
+                                posixpath.dirname(ncx_path), unquote(src.split("#")[0])))
+                            toc.setdefault(target, label[:120])
+                except Exception:
+                    pass
+            nav_path = next(
+                (path for path, _, props in manifest.values()
+                 if "nav" in props.split()), None,
+            )
+            if nav_path and nav_path in names:
+                try:
+                    parser = _LinkParser()
+                    parser.feed(zf.read(nav_path).decode("utf-8", "replace"))
+                    parser.close()
+                    for href, label in parser.links:
+                        target = posixpath.normpath(posixpath.join(
+                            posixpath.dirname(nav_path), unquote(href.split("#")[0])))
+                        toc.setdefault(target, label[:120])
+                except Exception:
+                    pass
     except Exception:
-        order = []
+        pass
     if not order:
         order = sorted(n for n in names if n.lower().endswith((".xhtml", ".html", ".htm")))
-    return order
+    return order, toc
 
 
 def _epub_text(zf):
+    order, toc = _epub_structure(zf)
     sections = []
-    for path in _epub_spine(zf)[:400]:
+    for path in order[:400]:
         try:
             raw = zf.read(path)
         except Exception:
@@ -191,8 +260,12 @@ def _epub_text(zf):
         except UnicodeDecodeError:
             markup = raw.decode("latin-1", "replace")
         text = _html_to_text(markup)
-        if text:
-            sections.append(text)
+        if not text:
+            continue
+        label = toc.get(path)
+        if label and label.casefold()[:40] not in text[:200].casefold():
+            text = "## " + label + "\n\n" + text
+        sections.append(text)
     return "\n\n".join(sections)
 
 

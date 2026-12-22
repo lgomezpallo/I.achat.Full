@@ -44,6 +44,15 @@ class ConversationStore:
             self._db.execute("ALTER TABLE automatic_memory_log ADD COLUMN previous_content TEXT")
         self._db.execute("CREATE TABLE IF NOT EXISTS image_attachments (id INTEGER PRIMARY KEY AUTOINCREMENT, conversation_id TEXT NOT NULL, owner TEXT NOT NULL, message_index INTEGER NOT NULL, filename TEXT NOT NULL, data_url TEXT NOT NULL)")
         self._db.execute("CREATE INDEX IF NOT EXISTS image_attachments_lookup ON image_attachments(conversation_id, owner, message_index)")
+        # Extracted text of the latest attached document, bounded by the
+        # upload path. Follow-up turns in the same conversation reuse it so
+        # the assistant keeps seeing the book or file it is talking about.
+        self._db.execute(
+            "CREATE TABLE IF NOT EXISTS conversation_documents ("
+            "conversation_id TEXT NOT NULL, owner TEXT NOT NULL, "
+            "content TEXT NOT NULL, updated_at INTEGER NOT NULL, "
+            "PRIMARY KEY(conversation_id, owner))"
+        )
         self._db.execute(
             "CREATE TABLE IF NOT EXISTS conversation_summary_versions ("
             "owner TEXT NOT NULL, conversation_id TEXT NOT NULL, version INTEGER NOT NULL, "
@@ -252,6 +261,29 @@ class ConversationStore:
                     record["completed_at"] = completed
             history.append(record)
         return history
+
+    def save_document_context(self, conversation_id: str, owner: str, content: str) -> None:
+        """Remember extracted attachment text for later turns, bounded."""
+        value = str(content or "")[:240_000]
+        if not value.strip():
+            return
+        with self._lock, self._db:
+            self._db.execute("BEGIN IMMEDIATE")
+            self._db.execute(
+                "INSERT INTO conversation_documents(conversation_id,owner,content,updated_at) "
+                "VALUES(?,?,?,?) ON CONFLICT(conversation_id,owner) DO UPDATE SET "
+                "content=excluded.content, updated_at=excluded.updated_at",
+                (conversation_id, owner, value, int(time.time())),
+            )
+
+    def document_context(self, conversation_id: str, owner: str = "admin") -> str:
+        """Return the stored attachment text for this conversation, if any."""
+        with self._lock:
+            row = self._db.execute(
+                "SELECT content FROM conversation_documents WHERE conversation_id=? AND owner=?",
+                (conversation_id, owner),
+            ).fetchone()
+        return row[0] if row else ""
 
     def images_for_conversation(self, conversation_id: str, owner: str = "admin") -> list[dict]:
         with self._lock:
@@ -607,6 +639,10 @@ class ConversationStore:
             )
             self._db.execute(
                 "DELETE FROM image_attachments WHERE conversation_id=? AND owner=?",
+                (conversation_id, owner),
+            )
+            self._db.execute(
+                "DELETE FROM conversation_documents WHERE conversation_id=? AND owner=?",
                 (conversation_id, owner),
             )
             self._db.execute(
@@ -1111,6 +1147,7 @@ class ConversationStore:
                 ("memories", "owner"),
                 ("automatic_memory_log", "owner"),
                 ("image_attachments", "owner"),
+                ("conversation_documents", "owner"),
                 ("conversation_summary_versions", "owner"),
                 ("conversation_summary_state", "owner"),
                 ("usage_daily", "owner"),
