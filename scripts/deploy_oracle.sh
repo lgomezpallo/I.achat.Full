@@ -192,6 +192,17 @@ if ! rsync -a --checksum --exclude='.git/' --exclude='.venv/' --exclude='__pycac
 fi
 "$app/.venv/bin/python" -m pip install -e "$app" --disable-pip-version-check -q
 "$app/.venv/bin/python" -m compileall -q "$app/iachat"
+# Local OCR engines for photos and scanned PDFs. Best effort: missing
+# packages must not block a release; the OCR answer reports unavailability.
+if ! command -v tesseract >/dev/null 2>&1 || ! command -v pdftoppm >/dev/null 2>&1; then
+  if sudo -n env DEBIAN_FRONTEND=noninteractive apt-get update -qq && \
+     sudo -n env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
+       tesseract-ocr tesseract-ocr-spa poppler-utils >/dev/null 2>&1; then
+    echo "OCR local: tesseract y poppler instalados"
+  else
+    echo "::warning::No se pudieron instalar los paquetes de OCR; la lectura de imágenes avisará que no está disponible."
+  fi
+fi
 # Point IAchat at Router only (never echo credentials).
 # A literal newline, not a backslash-n, is required in a systemd drop-in.
 # IAchat talks only to Router: it must never receive direct provider keys.

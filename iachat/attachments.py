@@ -78,6 +78,13 @@ def extract(attachments):
                 raise
             except Exception:
                 raise AttachmentError("pdf_text_unreadable")
+            if not content.strip():
+                # A scanned PDF has no text layer; read it locally with OCR.
+                try:
+                    from .ocr_tool import ocr_pdf
+                    content = ocr_pdf(raw)
+                except Exception:
+                    content = ""
         else:
             try:
                 content = raw.decode("utf-8-sig")

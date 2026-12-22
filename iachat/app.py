@@ -15,6 +15,7 @@ from .store import ConversationStore
 from .google_auth import GoogleOIDC, OIDCError
 from fastapi.responses import RedirectResponse
 import re
+from pathlib import PurePath
 from .icon import render_icon
 from .web import HTML, MANIFEST, SERVICE_WORKER
 
@@ -540,6 +541,40 @@ def chat(message: MessageInput, request: Request, background_tasks: BackgroundTa
             )
         if not message.text.strip() and not documents and not image_files:
             answer = audio_transcript_answer(audio_sections, lost_audio)
+            updated = [*history, {"role": "user", "content": visible_text},
+                       {"role": "assistant", "content": answer}]
+            _save_chat_history(conversation_id, updated, owner, message.project.strip())
+            return MessageOutput(conversation_id=conversation_id, answer=answer, history=updated)
+    # Explicit text extraction from attached photos, PDFs or documents runs
+    # local OCR and returns the exact text instead of a model rewrite.
+    if (message.attachments and (image_files or documents) and not regen
+            and not edit_last):
+        from .ocr_tool import ocr_image, ocr_answer, image_bytes, is_ocr_request, OcrError
+        if is_ocr_request(message.text):
+            sections: list[tuple[str, str]] = re.findall(
+                r"\[DOCUMENTO: (.*?)\]\n(.*?)\n\[/DOCUMENTO\]",
+                document_context, re.S,
+            )
+            failed: list[str] = []
+            unavailable = False
+            for attachment in image_files:
+                try:
+                    name, raw = image_bytes(attachment)
+                    text = ocr_image(raw)
+                except OcrError as exc:
+                    if str(exc) == "ocr_engine_unavailable":
+                        unavailable = True
+                    failed.append(PurePath(attachment.name.replace("\\", "/")).name[:180])
+                    continue
+                except Exception:
+                    logger.warning("IACHAT_OCR_FAILED")
+                    failed.append(PurePath(attachment.name.replace("\\", "/")).name[:180])
+                    continue
+                if text:
+                    sections.append((name, text))
+                else:
+                    failed.append(name)
+            answer = ocr_answer(sections, failed, unavailable)
             updated = [*history, {"role": "user", "content": visible_text},
                        {"role": "assistant", "content": answer}]
             _save_chat_history(conversation_id, updated, owner, message.project.strip())
