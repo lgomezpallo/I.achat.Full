@@ -171,7 +171,7 @@ def test_chat_background_failure_is_reported_honestly(monkeypatch, tmp_path):
         "attachments": [{"name": "perro.png", "content_base64": base64.b64encode(_png()).decode()}],
     })
     assert response.status_code == 200, response.text
-    assert "No puedo quitar fondos ahora" in response.json()["answer"]
+    assert "El motor de recorte no está disponible" in response.json()["answer"]
 
 
 def test_photo_without_bg_intent_still_uses_the_vision_model(monkeypatch, tmp_path):

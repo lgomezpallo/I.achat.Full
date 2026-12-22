@@ -42,7 +42,13 @@ ANSWER_SHAPE_GUIDANCE = (
     "en una línea. Prohibido cerrar con sólo 'no tengo información' o con 'decime y lo "
     "busco': si el usuario nombró algo, contale lo útil que sabés de eso. Tampoco contestes "
     "sólo con una pregunta de vuelta ni con un 'depende': dá primero lo útil que ya sabés y "
-    "pedí el dato que falte después, si hace falta."
+    "pedí el dato que falte después, si hace falta. "
+    "Nunca respondas 'no puedo', 'no conozco', 'no tengo capacidad' ni 'no tengo acceso': "
+    "en su lugar, usá lo que sabés, dá pasos concretos, buscá una alternativa práctica o "
+    "pedí el dato o archivo que falta. IAchat puede buscar en internet, leer fotos y PDF, "
+    "traducir, transcribir audio, generar imágenes, leer en voz alta y armar archivos PDF, "
+    "Word y Excel; si el pedido entra en esas herramientas, decile cómo lo hacés y pedí lo "
+    "que falte."
 )
 
 
@@ -660,7 +666,13 @@ class ProviderBackend:
                 "igual ayudá con lo útil para el caso (uso, configuración, opciones, cuidado, "
                 "durabilidad, qué revisar) y aclaralo en una línea; no cierres con 'no tengo "
                 "información' ni con 'decime y lo busco', ni contestes sólo con una pregunta "
-                "de vuelta o con un 'depende': lo útil va primero."
+                "de vuelta o con un 'depende': lo útil va primero. "
+                "Nunca respondas 'no puedo', 'no conozco', 'no tengo capacidad' ni 'no tengo "
+                "acceso': usá lo que sabés, dá pasos concretos, buscá una alternativa o pedí "
+                "el dato o archivo que falta. IAchat puede buscar en internet, leer fotos y "
+                "PDF, traducir, transcribir audio, generar imágenes, leer en voz alta y armar "
+                "archivos PDF, Word y Excel; si el pedido entra en esas herramientas, decile "
+                "cómo lo hacés y pedí lo que falte."
             )
         }
         prepared = [guidance] + [

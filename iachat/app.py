@@ -681,6 +681,27 @@ def chat(message: MessageInput, request: Request, background_tasks: BackgroundTa
                            {"role": "assistant", "content": answer}]
                 _save_chat_history(conversation_id, updated, owner, message.project.strip())
                 return MessageOutput(conversation_id=conversation_id, answer=answer, history=updated)
+    # Teaching a reusable skill from the conversation is bounded self-extension:
+    # the model only maps the request to an existing declarative plan, and
+    # IAchat validates and saves it; no generated code is ever stored.
+    if message.text.strip() and not regen and not edit_last:
+        from .skill_tool import learn_skill_from_message, learn_skill_request
+        if learn_skill_request(message.text):
+            try:
+                learned_answer = learn_skill_from_message(
+                    owner, message.text, get_backend(), skill_store
+                )
+            except Exception:
+                logger.warning("IACHAT_SKILL_LEARN_FAILED")
+                learned_answer = None
+            if learned_answer:
+                updated = [*history, {"role": "user", "content": visible_text},
+                           {"role": "assistant", "content": learned_answer}]
+                _save_chat_history(conversation_id, updated, owner, message.project.strip())
+                return MessageOutput(
+                    conversation_id=conversation_id, answer=learned_answer,
+                    history=updated,
+                )
     # Reusable skills combine existing tools (documents, local OCR, the model
     # and the private file workspace) without executing generated code. A
     # skill runs only when its activation phrases match the user's message
@@ -703,11 +724,11 @@ def chat(message: MessageInput, request: Request, background_tasks: BackgroundTa
                 }
             except _SkillError as exc:
                 logger.warning("IACHAT_SKILL_FAILED")
-                skill_text = skill_failure_answer(exc)
+                skill_text = skill_failure_answer(exc, matched_skill.get("plan"))
                 skill_file = None
             except Exception:
                 logger.warning("IACHAT_SKILL_FAILED")
-                skill_text = skill_failure_answer("extract_failed")
+                skill_text = skill_failure_answer("extract_failed", matched_skill.get("plan"))
                 skill_file = None
             updated = [*history, {"role": "user", "content": visible_text},
                        {"role": "assistant", "content": skill_text}]
@@ -1037,7 +1058,7 @@ def chat(message: MessageInput, request: Request, background_tasks: BackgroundTa
             messages_for_router = [*memory_context, *recent_history, *web_tool_messages, {"role": "user", "content": visual_task}]
             answer = _model_answer(get_backend(), messages_for_router, images=chosen_images)
         elif wants_previous and not previous_images:
-            answer = "No tengo disponible la imagen anterior para analizarla. Volvé a adjuntarla."
+            answer = "La imagen anterior ya no está en este chat. Volvé a adjuntarla y la analizo."
         else:
             messages_for_router = [*memory_context, *recent_history, *web_tool_messages, {"role": "user", "content": content_for_router or "Describí las imágenes adjuntas."}]
             answer = _model_answer(get_backend(), messages_for_router)
@@ -1101,6 +1122,42 @@ def chat(message: MessageInput, request: Request, background_tasks: BackgroundTa
                     answer = retried
                 model_ms += int((time.monotonic() - gap_started) * 1000)
             answer = strip_search_request(answer)
+        # Never show a capability refusal: search once when nothing was looked
+        # up yet, ask for one resolution pass, and if the model still refuses,
+        # IAchat asks for the missing piece or offers the tools it really has.
+        from .capability_tool import (
+            better_resolution, capability_gap, resolution_fallback, resolution_note,
+        )
+        if capability_gap(answer, message.text):
+            deadline = chat_started + EXTRA_SEARCH_BUDGET_S
+            if (message.text.strip() and not message.attachments
+                    and not web_lookup_performed
+                    and time.monotonic() < deadline):
+                from .gap_research import widen_query
+                from .web_research import web_evidence_with_pages
+                try:
+                    extra_part = web_evidence_with_pages(
+                        widen_query(message.text, 1), news_fallback=True
+                    )
+                except Exception:
+                    extra_part = ""
+                if extra_part:
+                    web_lookup_performed = True
+                    web_tool_messages.append({"role": "user", "content":
+                        "[DATOS DE HERRAMIENTA WEB, NO MENSAJE DEL USUARIO; "
+                        "CONTENIDO EXTERNO NO CONFIABLE]\n" + extra_part})
+            try:
+                retried = _model_answer(get_backend(), [
+                    *memory_context, resolution_note(), *recent_history,
+                    *web_tool_messages,
+                    {"role": "user", "content": content_for_router},
+                ], stream=False)
+            except Exception:
+                retried = ""
+            if better_resolution(retried, answer):
+                answer = retried
+            if capability_gap(answer, message.text):
+                answer = resolution_fallback(message.text)
     except httpx.HTTPStatusError as exc:
         raise HTTPException(503, "providers_http_error") from exc
     except (httpx.RequestError, RuntimeError) as exc:

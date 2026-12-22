@@ -390,24 +390,24 @@ def _format_weather(place: dict, data: dict, when: tuple[str, object]) -> str:
         target_index = next((i for i, d in enumerate(dates) if d == target_date), None)
         prefix = "Mañana" if target_index == 1 else ""
         if target_index is None:
-            return header + "\n\nSolo puedo consultar el pronóstico hasta %d días adelante." % FORECAST_DAYS
+            return header + "\n\nEl pronóstico llega hasta %d días adelante. Decime una fecha dentro de ese rango." % FORECAST_DAYS
     elif kind == "date":
         target = date.fromisoformat(str(value))
         target_index = next((i for i, d in enumerate(dates) if d == target), None)
         prefix = ""
         if target_index is None:
             if target < today_date:
-                return header + "\n\nNo puedo consultar el clima de fechas pasadas."
-            return header + "\n\nSolo puedo consultar el pronóstico hasta %d días adelante." % FORECAST_DAYS
+                return header + "\n\nEl pronóstico arranca hoy: para fechas pasadas no hay datos. Decime una fecha de hoy en adelante."
+            return header + "\n\nEl pronóstico llega hasta %d días adelante. Decime una fecha dentro de ese rango." % FORECAST_DAYS
     elif kind == "weekday":
         target_index = next((i for i, d in enumerate(dates) if d and d.weekday() == value), None)
         prefix = ""
         if target_index is None:
-            return header + "\n\nNo tengo pronóstico para ese día: solo puedo consultar hasta %d días adelante." % FORECAST_DAYS
+            return header + "\n\nEse día queda fuera del pronóstico: llego hasta %d días adelante. Decime un día dentro de ese rango." % FORECAST_DAYS
     elif kind == "weekend":
         indexes = [i for i, d in enumerate(dates) if d and d.weekday() in (5, 6)]
         if not indexes:
-            return header + "\n\nNo tengo pronóstico para el fin de semana: solo puedo consultar hasta %d días adelante." % FORECAST_DAYS
+            return header + "\n\nEl fin de semana queda fuera del pronóstico: llego hasta %d días adelante. Decime un día dentro de ese rango." % FORECAST_DAYS
         lines += [_day_line(daily, i) for i in indexes]
         return "\n\n".join([header, "\n".join(lines)])
     elif kind == "week":

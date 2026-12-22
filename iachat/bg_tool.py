@@ -221,8 +221,8 @@ def bg_answer(results: list[tuple[str, str]], failed: list[str] | None = None,
     if not results:
         if unavailable:
             return (
-                "No puedo quitar fondos ahora: el motor de recorte no está "
-                "disponible en el servidor."
+                "El motor de recorte no está disponible en el servidor ahora; "
+                "probá de nuevo en un minuto."
             )
         if failed:
             return (

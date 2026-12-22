@@ -49,9 +49,11 @@ INVOICE_PAYLOAD = {
 def test_skill_store_seeds_defaults_once_and_matches_phrases(tmp_path):
     store = SkillStore(str(tmp_path / "skills.db"))
     skills = store.list("ana")
-    assert [skill["name"] for skill in skills] == ["Documento o foto a Excel"]
+    assert [skill["name"] for skill in skills] == [
+        "Documento o foto a Excel", "Documento o foto a PDF", "Documento o foto a Word",
+    ]
     assert skills[0]["builtin"] is True and skills[0]["enabled"] is True
-    assert len(store.list("ana")) == 1  # seeding is idempotent
+    assert len(store.list("ana")) == 3  # seeding is idempotent
 
     matched = store.match("ana", "Pasá esta factura a Excel, por favor")
     assert matched and matched["plan"] == "extract_to_xlsx"
@@ -77,7 +79,9 @@ def test_skill_store_seeds_defaults_once_and_matches_phrases(tmp_path):
     assert store.match("ana", "Armame el presupuesto mensual") is None
     assert store.delete("ana", custom["id"]) is True
     assert store.delete("ana", custom["id"]) is False
-    assert [s["name"] for s in store.list("ana")] == ["Documento o foto a Excel"]
+    assert [s["name"] for s in store.list("ana")] == [
+        "Documento o foto a Excel", "Documento o foto a PDF", "Documento o foto a Word",
+    ]
 
 
 def test_skill_store_rejects_invalid_input(tmp_path):
@@ -194,6 +198,69 @@ def test_skill_endpoints_manage_owner_skills(monkeypatch, tmp_path):
     deleted = client.delete("/api/skills/" + skill["id"])
     assert deleted.status_code == 200
     assert client.delete("/api/skills/" + skill["id"]).status_code == 404
+
+
+def test_convert_plans_build_pdf_and_word_files(tmp_path):
+    workspace = FileWorkspace(str(tmp_path / "ws.db"))
+    context = "[DOCUMENTO: notas.txt]\nhola mundo\n[/DOCUMENTO]"
+    pdf = run_skill(
+        {"plan": "to_pdf"}, "ana", "pasá esto a pdf", context, [],
+        ExtractBackend("no se usa"), workspace,
+    )
+    assert pdf["name"] == "notas.pdf" and pdf["kind"] == "pdf"
+    assert pdf["sources"] == ["notas.txt"]
+    saved = workspace.get("ana", pdf["file_id"])
+    assert saved["name"] == "notas.pdf" and "hola mundo" in saved["content"]
+    shown = skill_answer(pdf)
+    assert "Armé **notas.pdf**" in shown and "Descargar PDF" in shown
+    word = run_skill(
+        {"plan": "to_docx"}, "ana", "pasá esto a word", context, [],
+        ExtractBackend("no se usa"), workspace,
+    )
+    assert word["name"] == "notas.docx" and word["kind"] == "docx"
+    assert "Descargar Word" in skill_answer(word)
+    store = SkillStore(str(tmp_path / "skills.db"))
+    assert store.match("ana", "Pasá este documento a PDF")["plan"] == "to_pdf"
+    assert store.match("ana", "Convertilo a Word")["plan"] == "to_docx"
+    assert store.match("ana", "¿Qué es un PDF?") is None
+    assert "no está disponible" not in skill_failure_answer(
+        SkillError("no_source"), "to_pdf"
+    )
+
+
+def test_chat_learns_a_skill_from_conversation(monkeypatch, tmp_path):
+    learned = {
+        "name": "Apunte a PDF", "description": "Pasa apuntes a PDF",
+        "plan": "to_pdf", "triggers": ["armame el apunte"],
+    }
+    backend = ExtractBackend(learned)
+    _chat_setup(monkeypatch, tmp_path, backend)
+    response = client.post("/api/chat", json={
+        "text": "Guardá una habilidad para pasar apuntes a PDF: cuando diga armame el apunte",
+    })
+    assert response.status_code == 200, response.text
+    answer = response.json()["answer"]
+    assert "Guardé la habilidad **Apunte a PDF**" in answer
+    assert "armame el apunte" in answer
+    matched = app_module.skill_store.match("admin", "Armame el apunte")
+    assert matched and matched["plan"] == "to_pdf"
+    messages, _ = backend.calls[0]
+    assert len(messages) == 1 and messages[0]["role"] == "user"
+    assert "extract_to_xlsx" in messages[0]["content"]
+    assert "to_pdf" in messages[0]["content"]
+
+    unknown = ExtractBackend({
+        "name": "Cualquiera", "plan": "plan_inexistente", "triggers": ["hacelo"],
+    })
+    monkeypatch.setattr(app_module, "get_backend", lambda: unknown)
+    ask = client.post("/api/chat", json={
+        "text": "Creá una habilidad que haga magia",
+    })
+    assert ask.status_code == 200, ask.text
+    body = ask.json()["answer"]
+    assert "elegí uno de los planes disponibles" in body
+    assert "Convertir a PDF" in body
+    assert app_module.skill_store.match("admin", "hacelo") is None
 
 
 def _chat_setup(monkeypatch, tmp_path, backend):
