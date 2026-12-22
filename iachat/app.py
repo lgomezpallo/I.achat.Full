@@ -32,6 +32,8 @@ from .tts_tool import AudioStore
 audio_store = AudioStore(os.getenv("IACHAT_DB", "iachat.db"))
 from .structured_data import StructuredStore, handle as handle_structured_chat
 structured_store = StructuredStore(os.getenv("IACHAT_DB", "iachat.db"))
+from .skill_tool import SkillStore
+skill_store = SkillStore(os.getenv("IACHAT_DB", "iachat.db"))
 
 def _signed_user(value: str) -> str | None:
     secret = os.getenv("IACHAT_AUTH_SECRET", "")
@@ -219,7 +221,8 @@ def delete_my_account(payload: AccountDeleteInput, request: Request, response: R
         raise HTTPException(404, "account_not_found")
     for cleanup in (lambda: file_workspace.delete_all(username),
                     lambda: structured_store.delete_all(username),
-                    lambda: audio_store.delete_all(username)):
+                    lambda: audio_store.delete_all(username),
+                    lambda: skill_store.delete_all(username)):
         try:
             cleanup()
         except Exception:
@@ -678,6 +681,41 @@ def chat(message: MessageInput, request: Request, background_tasks: BackgroundTa
                            {"role": "assistant", "content": answer}]
                 _save_chat_history(conversation_id, updated, owner, message.project.strip())
                 return MessageOutput(conversation_id=conversation_id, answer=answer, history=updated)
+    # Reusable skills combine existing tools (documents, local OCR, the model
+    # and the private file workspace) without executing generated code. A
+    # skill runs only when its activation phrases match the user's message
+    # and there is attached evidence to work with.
+    if (message.text.strip() and (image_files or document_context)
+            and not regen and not edit_last):
+        from .skill_tool import (
+            SkillError as _SkillError, run_skill, skill_answer, skill_failure_answer,
+        )
+        matched_skill = skill_store.match(owner, message.text)
+        if matched_skill is not None:
+            try:
+                skill_result = run_skill(
+                    matched_skill, owner, message.text, document_context,
+                    image_files, get_backend(), file_workspace,
+                )
+                skill_text = skill_answer(skill_result)
+                skill_file = {
+                    "id": skill_result["file_id"], "name": skill_result["name"],
+                }
+            except _SkillError as exc:
+                logger.warning("IACHAT_SKILL_FAILED")
+                skill_text = skill_failure_answer(exc)
+                skill_file = None
+            except Exception:
+                logger.warning("IACHAT_SKILL_FAILED")
+                skill_text = skill_failure_answer("extract_failed")
+                skill_file = None
+            updated = [*history, {"role": "user", "content": visible_text},
+                       {"role": "assistant", "content": skill_text}]
+            _save_chat_history(conversation_id, updated, owner, message.project.strip())
+            return MessageOutput(
+                conversation_id=conversation_id, answer=skill_text,
+                history=updated, generated_file=skill_file,
+            )
     # Counting words is exact and local: a model cannot count reliably and
     # must never answer that it has no tool for it.
     if message.text.strip() and not message.attachments and not regen and not edit_last:
@@ -1175,6 +1213,61 @@ def chat_stream(message: MessageInput, request: Request, background_tasks: Backg
         "Cache-Control": "no-store",
         "X-Accel-Buffering": "no",
     })
+
+
+class SkillInput(BaseModel):
+    name: str = Field(min_length=1, max_length=60)
+    description: str = Field(default="", max_length=200)
+    plan: str = Field(min_length=1, max_length=40)
+    triggers: list[str] = Field(default_factory=list, max_length=20)
+
+
+class SkillUpdateInput(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=60)
+    description: str | None = Field(default=None, max_length=200)
+    triggers: list[str] | None = Field(default=None, max_length=20)
+    enabled: bool | None = None
+
+
+@app.get("/api/skills")
+def list_skills(request: Request):
+    from .skill_tool import plan_catalog
+    owner = _user(request)
+    return {"skills": skill_store.list(owner), "plans": plan_catalog()}
+
+
+@app.post("/api/skills", status_code=201)
+def create_skill(payload: SkillInput, request: Request):
+    from .skill_tool import SkillError
+    owner = _user(request)
+    try:
+        return skill_store.add(
+            owner, payload.name, payload.plan, payload.triggers, payload.description
+        )
+    except SkillError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@app.put("/api/skills/{skill_id}")
+def update_skill(skill_id: str, payload: SkillUpdateInput, request: Request):
+    from .skill_tool import SkillError
+    owner = _user(request)
+    changes = payload.model_dump(exclude_unset=True)
+    try:
+        updated = skill_store.update(owner, skill_id, **changes)
+    except SkillError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    if updated is None:
+        raise HTTPException(404, "skill_not_found")
+    return updated
+
+
+@app.delete("/api/skills/{skill_id}")
+def delete_skill(skill_id: str, request: Request):
+    owner = _user(request)
+    if not skill_store.delete(owner, skill_id):
+        raise HTTPException(404, "skill_not_found")
+    return {"deleted": True}
 
 
 # --- Quick notes, reminders, templates and project instructions ----------
