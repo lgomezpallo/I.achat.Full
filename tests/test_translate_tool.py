@@ -71,8 +71,10 @@ def test_translate_text_uses_strict_prompt_and_joins_chunks():
     text = ("Frase larga para probar el corte. " * 300).strip()
     translated = translate_text(backend, text, "inglés")
     assert len(backend.calls) >= 2
-    system = backend.calls[0][0]["content"]
-    assert "inglés" in system and "solamente la traducción" in system
+    first = backend.calls[0]
+    assert len(first) == 1 and first[0]["role"] == "user"
+    assert "inglés" in first[0]["content"] and "solamente la traducción" in first[0]["content"]
+    assert "TEXTO A TRADUCIR:" in first[0]["content"]
     assert translated == "\n\n".join(["Hello world"] * len(backend.calls))
 
 
@@ -124,8 +126,9 @@ def test_chat_translates_inline_text_without_model_chat(monkeypatch, tmp_path):
     assert response.status_code == 200, response.text
     body = response.json()
     assert body["answer"] == "Hello world"
-    assert backend.calls and backend.calls[0][-1]["content"] == "hola mundo"
-    assert "inglés" in backend.calls[0][0]["content"]
+    sent = backend.calls[0][-1]["content"]
+    assert sent.endswith("TEXTO A TRADUCIR:\nhola mundo")
+    assert "inglés" in sent and "solamente la traducción" in sent
 
 
 def test_chat_translates_attached_document_and_offers_download(monkeypatch, tmp_path):
@@ -186,4 +189,4 @@ def test_chat_translates_previous_message_when_no_text_given(monkeypatch, tmp_pa
     })
     assert response.status_code == 200, response.text
     assert "Good morning" in response.json()["answer"]
-    assert backend.calls[-1][-1]["content"] == "Buenos días"
+    assert backend.calls[-1][-1]["content"].endswith("TEXTO A TRADUCIR:\nBuenos días")

@@ -258,12 +258,13 @@ def source_from_history(history, request_text: str = "") -> str | None:
 
 # --- translation with the configured model --------------------------------
 
-_SYSTEM = (
-    "Sos un traductor profesional. Traducí el texto que envía el usuario al "
-    "{target}. Devolvé solamente la traducción, sin comentarios, sin "
-    "explicaciones y sin comillas que la envuelvan. Conservá párrafos, listas, "
-    "saltos de línea y formato Markdown simple. No agregues información que no "
-    "esté en el original. Si el texto ya está en {target}, devolvelo sin cambios."
+_PROMPT = (
+    "Sos un traductor profesional. Traducí el siguiente texto al {target}. "
+    "Devolvé solamente la traducción, sin comentarios, sin explicaciones y sin "
+    "comillas que la envuelvan. Conservá párrafos, listas, saltos de línea y "
+    "formato Markdown simple. No agregues información que no esté en el "
+    "original. Si el texto ya está en {target}, devolvelo sin cambios.\n\n"
+    "TEXTO A TRADUCIR:\n{text}"
 )
 
 
@@ -333,13 +334,11 @@ def translate_text(backend, text: str, target: str) -> str:
     source = str(text or "").strip()
     if not source:
         return ""
-    system = _SYSTEM.format(target=target)
     translated = []
     for chunk in split_for_translation(source[:MAX_SOURCE_CHARS]):
         try:
             raw = backend.answer([
-                {"role": "system", "content": system},
-                {"role": "user", "content": chunk},
+                {"role": "user", "content": _PROMPT.format(target=target, text=chunk)},
             ])
         except Exception as exc:
             raise TranslationError("translation_provider_failed") from exc
