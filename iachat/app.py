@@ -25,6 +25,8 @@ store = ConversationStore(os.getenv("IACHAT_DB", "iachat.db"))
 google_oidc = GoogleOIDC()
 from .file_workspace import FileWorkspace, WorkspaceError, parse_generated_file
 file_workspace = FileWorkspace(os.getenv("IACHAT_DB", "iachat.db"))
+from .image_tool import ImageStore
+image_store = ImageStore(os.getenv("IACHAT_DB", "iachat.db"))
 from .structured_data import StructuredStore, handle as handle_structured_chat
 structured_store = StructuredStore(os.getenv("IACHAT_DB", "iachat.db"))
 
@@ -518,6 +520,26 @@ def chat(message: MessageInput, request: Request, background_tasks: BackgroundTa
                        {"role": "assistant", "content": counted}]
             _save_chat_history(conversation_id, updated, owner, message.project.strip())
             return MessageOutput(conversation_id=conversation_id, answer=counted, history=updated)
+    # Explicit image-creation requests go to a free image provider instead of
+    # the text model, which cannot draw. The image is stored per owner and
+    # shown inline in the answer; a provider failure is reported honestly.
+    if message.text.strip() and not message.attachments and not regen and not edit_last:
+        from .image_tool import (
+            generate_image, generated_image_answer, image_request_prompt,
+        )
+        image_prompt = image_request_prompt(message.text)
+        if image_prompt:
+            image_id = None
+            try:
+                data, mime, provider = generate_image(image_prompt)
+                image_id = image_store.save(owner, image_prompt, provider, mime, data)
+            except Exception:
+                logger.warning("IACHAT_IMAGE_GENERATION_FAILED")
+            answer = generated_image_answer(image_id, image_prompt)
+            updated = [*history, {"role": "user", "content": message.text},
+                       {"role": "assistant", "content": answer}]
+            _save_chat_history(conversation_id, updated, owner, message.project.strip())
+            return MessageOutput(conversation_id=conversation_id, answer=answer, history=updated)
     # Exact local tools: calculator, dates and text statistics. They do not
     # call the model or the web; the result is verified by IAchat itself.
     if message.text.strip() and not message.attachments and not regen and not edit_last:
@@ -1125,6 +1147,25 @@ def _file_error(exc: WorkspaceError):
 @app.get("/api/files")
 def list_workspace_files(request: Request):
     return {"files": file_workspace.list(_user(request))}
+
+
+@app.get("/api/images/{image_id}")
+def generated_image(image_id: str, request: Request, download: int = 0):
+    owner = _user(request)
+    row = image_store.get(owner, image_id)
+    if row is None:
+        raise HTTPException(404, "image_not_found")
+    extension = {"image/jpeg": "jpg", "image/png": "png",
+                 "image/webp": "webp"}.get(row["mime"], "img")
+    disposition = "attachment" if download else "inline"
+    return RawResponse(
+        row["data"], media_type=row["mime"],
+        headers={
+            "Content-Disposition": disposition + '; filename="iachat-' + image_id[:8] + '.' + extension + '"',
+            "X-Content-Type-Options": "nosniff",
+            "Cache-Control": "private, max-age=86400",
+        },
+    )
 
 
 @app.get("/api/files/{file_id}")

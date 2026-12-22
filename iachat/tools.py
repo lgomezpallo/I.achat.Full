@@ -367,6 +367,7 @@ def is_tool_request(text: str) -> bool:
     """True when a local tool can handle the request; skip web search."""
     if not isinstance(text, str) or not text.strip():
         return False
+    from .image_tool import is_image_request
     return bool(
         _calc_expr(text)
         or (_NOW_QUESTION.search(text) and len(text.split()) <= 14)
@@ -375,6 +376,7 @@ def is_tool_request(text: str) -> bool:
         or (_STATS_QUESTION.search(text) and not _EDIT_VERBS.search(text))
         or _list_stats_answer(text)
         or has_python_request(text)
+        or is_image_request(text)
     )
 
 

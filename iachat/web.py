@@ -20,7 +20,7 @@ header{height:62px;min-height:62px;display:flex;align-items:center;justify-conte
 .i{width:22px;height:22px;display:block;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}.i.sm{width:20px;height:20px}
 #messages{flex:1;min-height:0;overflow-y:auto;padding:18px 18px 12px;display:flex;flex-direction:column;gap:17px;scrollbar-width:thin}
 .msg{max-width:88%;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.56;font-size:15px}
-.user{align-self:flex-end;background:var(--bubble);border-radius:20px 20px 6px 20px;padding:12px 16px}.sent-image{display:block;max-width:100%;width:auto;max-height:260px;border-radius:12px;margin-top:8px;object-fit:contain}.sent-file{font-size:12px;color:var(--sent);margin-top:6px}
+.user{align-self:flex-end;background:var(--bubble);border-radius:20px 20px 6px 20px;padding:12px 16px}.sent-image{display:block;max-width:100%;width:auto;max-height:260px;border-radius:12px;margin-top:8px;object-fit:contain}.gen-image{display:block;max-width:min(100%,420px);width:auto;height:auto;border-radius:12px;margin:10px 0;border:1px solid var(--edge)}.sent-file{font-size:12px;color:var(--sent);margin-top:6px}
 .assistant{align-self:flex-start;padding:4px 4px 4px 33px;position:relative}
 .assistant:before{content:'✦';position:absolute;top:5px;left:0;width:24px;height:24px;border-radius:9px;background:var(--avatar);color:var(--avatar-txt);display:grid;place-items:center;font-size:12px}
 .assistant p{margin:0 0 10px;white-space:pre-wrap}.assistant p:last-child{margin-bottom:0}.assistant h3,.assistant h4,.assistant h5,.assistant h6{margin:13px 0 7px;font-size:15px;line-height:1.35}.assistant ul,.assistant ol{margin:6px 0 12px;padding-left:23px}.assistant li{margin:4px 0}.assistant pre{overflow-x:auto;background:var(--pre);border:1px solid var(--edge);border-radius:9px;padding:10px;white-space:pre;font-size:13px}.assistant code{background:var(--code);padding:2px 4px;border-radius:4px}.assistant pre code{background:transparent;padding:0}.assistant table{border-collapse:collapse;display:block;max-width:100%;overflow-x:auto;margin:10px 0;font-size:13px}.assistant th,.assistant td{border:1px solid var(--edge);padding:7px 9px;text-align:left;vertical-align:top;min-width:145px;overflow-wrap:normal;word-break:normal}.assistant a{color:var(--link);text-decoration:underline}
@@ -145,17 +145,21 @@ function saveIds(){localStorage.setItem('iachat.history.'+(activeUser||'admin'),
 
 /* Markdown is rendered with DOM text nodes, never by injecting model HTML. */
 function inlineMd(parent,value){
- var pattern=/(\*\*[^*\n]+\*\*|`[^`\n]+`|\[[^\]\n]+\]\((?:https?:\/\/[^\s)]+|\/api\/files\/[a-f0-9-]{36}\/download)\))/g;
+ var pattern=/(!\[[^\]\n]*\]\(\/api\/images\/[a-f0-9-]{36}\)|\*\*[^*\n]+\*\*|`[^`\n]+`|\[[^\]\n]+\]\((?:https?:\/\/[^\s)]+|\/api\/files\/[a-f0-9-]{36}\/download|\/api\/images\/[a-f0-9-]{36}(?:\?download=1)?)\))/g;
  var last=0,match;
  while((match=pattern.exec(value))!==null){
   if(match.index>last)parent.append(document.createTextNode(value.slice(last,match.index)));
   var token=match[0],element;
-  if(token.startsWith('**')){element=document.createElement('strong');element.textContent=token.slice(2,-2)}
+  if(token.startsWith('![')){
+   var imgParts=/^!\[([^\]]*)\]\((\/api\/images\/[a-f0-9-]{36})\)$/.exec(token);
+   element=document.createElement('img');element.className='gen-image';element.alt=(imgParts[1]||'').trim()||'Imagen generada';element.src=imgParts[2];element.loading='lazy';
+  }
+  else if(token.startsWith('**')){element=document.createElement('strong');element.textContent=token.slice(2,-2)}
   else if(token.startsWith('`')){element=document.createElement('code');element.textContent=token.slice(1,-1)}
   else{
-   var parts=/^\[([^\]]+)\]\((https?:\/\/[^\s)]+|\/api\/files\/[a-f0-9-]{36}\/download)\)$/.exec(token);
+   var parts=/^\[([^\]]+)\]\((https?:\/\/[^\s)]+|\/api\/files\/[a-f0-9-]{36}\/download|\/api\/images\/[a-f0-9-]{36}(?:\?download=1)?)\)$/.exec(token);
    element=document.createElement('a');element.textContent=parts[1];element.href=parts[2];
-   if(parts[2].startsWith('/api/files/'))element.setAttribute('download','');
+   if(parts[2].startsWith('/api/files/')||parts[2].indexOf('?download=1')!==-1)element.setAttribute('download','');
    else{element.target='_blank';element.rel='noopener noreferrer'}
   }
   parent.append(element);last=pattern.lastIndex;
