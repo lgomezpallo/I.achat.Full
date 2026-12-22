@@ -419,10 +419,15 @@ def chat(message: MessageInput, request: Request, background_tasks: BackgroundTa
     # Reserve the turn before mutating an existing conversation, so a quota
     # rejection cannot leave an edited message without its answer.
     quota_reserved = False
-    from .attachments import extract, extract_images, AttachmentError
+    from .attachments import (
+        AttachmentError, LONG_TEXT_MAX_CHARS, LONG_TEXT_MAX_DOCX_PARAGRAPHS,
+        LONG_TEXT_MAX_FILE_BYTES, LONG_TEXT_MAX_PDF_PAGES, extract, extract_images,
+    )
     from .audio_tool import AUDIO_EXTENSIONS, extract_audio, AudioError
+    from .long_text_tool import analysis_request
     if not message.text.strip() and not message.attachments and not message.regenerate:
         raise HTTPException(422, "empty_message")
+    long_analysis_focus = analysis_request(message.text) if message.text.strip() else None
     try:
         documents = []
         image_files = []
@@ -435,7 +440,15 @@ def chat(message: MessageInput, request: Request, background_tasks: BackgroundTa
                 audio_files.append(attachment)
             else:
                 documents.append(attachment)
-        document_context, document_names = extract(documents)
+        if long_analysis_focus:
+            document_context, document_names = extract(
+                documents, max_chars=LONG_TEXT_MAX_CHARS,
+                max_file_bytes=LONG_TEXT_MAX_FILE_BYTES,
+                max_pdf_pages=LONG_TEXT_MAX_PDF_PAGES,
+                max_docx_paragraphs=LONG_TEXT_MAX_DOCX_PARAGRAPHS,
+            )
+        else:
+            document_context, document_names = extract(documents)
         images, image_names = extract_images(image_files)
         audio_items, audio_names = extract_audio(audio_files)
         attachment_names = document_names + image_names + audio_names
@@ -681,6 +694,71 @@ def chat(message: MessageInput, request: Request, background_tasks: BackgroundTa
                            {"role": "assistant", "content": answer}]
                 _save_chat_history(conversation_id, updated, owner, message.project.strip())
                 return MessageOutput(conversation_id=conversation_id, answer=answer, history=updated)
+    # Long books, chapters and pasted texts get a chapter-by-chapter analysis
+    # (bounded map-reduce) instead of the 18k-char chat truncation. The report
+    # is saved as a downloadable Markdown file in the owner's workspace.
+    if long_analysis_focus and not regen and not edit_last:
+        from .long_text_tool import (
+            MAX_CHUNKS, AnalysisError, analysis_answer, analysis_failure_answer,
+            analysis_filename, analysis_markdown, analyze_text, inline_analysis_text,
+        )
+        from .translate_tool import sources_from_documents
+        # Audio transcripts keep their normal chat path; long analysis works
+        # on attached documents and on long text pasted in the message.
+        analysis_items = []
+        if documents:
+            analysis_items = [
+                item for item in sources_from_documents(document_context)
+                if item[0] not in audio_names
+            ]
+        if not analysis_items:
+            inline_text = inline_analysis_text(message.text)
+            if inline_text:
+                analysis_items = [("texto pegado", inline_text)]
+        if analysis_items:
+            try:
+                backend = get_backend()
+                remaining = MAX_CHUNKS
+                results = []
+                skipped = []
+                for item_name, item_text in analysis_items:
+                    if remaining <= 0:
+                        skipped.append(item_name)
+                        continue
+                    result = analyze_text(
+                        backend, item_name, item_text,
+                        focus=long_analysis_focus, max_chunks=remaining,
+                    )
+                    remaining -= result["chunks_used"]
+                    results.append(result)
+            except AnalysisError:
+                logger.warning("IACHAT_LONG_TEXT_ANALYSIS_FAILED")
+                answer = analysis_failure_answer()
+            except Exception:
+                logger.warning("IACHAT_LONG_TEXT_ANALYSIS_FAILED")
+                answer = analysis_failure_answer()
+            else:
+                parts = []
+                for result in results:
+                    file_info = None
+                    try:
+                        file_info = file_workspace.save(
+                            owner, analysis_filename(result["name"]),
+                            analysis_markdown(result),
+                        )
+                    except Exception:
+                        logger.warning("IACHAT_ANALYSIS_FILE_FAILED")
+                        file_info = None
+                    parts.append(analysis_answer(result, file_info))
+                if skipped:
+                    parts.append(
+                        "Quedaron sin analizar por tamaño: " + ", ".join(skipped) + "."
+                    )
+                answer = "\n\n".join(parts) if parts else analysis_failure_answer()
+            updated = [*history, {"role": "user", "content": visible_text},
+                       {"role": "assistant", "content": answer}]
+            _save_chat_history(conversation_id, updated, owner, message.project.strip())
+            return MessageOutput(conversation_id=conversation_id, answer=answer, history=updated)
     # Teaching a reusable skill from the conversation is bounded self-extension:
     # the model only maps the request to an existing declarative plan, and
     # IAchat validates and saves it; no generated code is ever stored.

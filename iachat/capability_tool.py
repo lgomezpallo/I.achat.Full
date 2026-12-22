@@ -44,6 +44,7 @@ _QUOTED = re.compile(r"«[^»]*»|“[^”]*”|\"[^\"\n]{0,160}\"|`[^`\n]{0,160
 # model offers an actual path instead of a refusal.
 CAPABILITIES = (
     "buscar en internet",
+    "analizar textos largos, libros y capítulos adjuntos (resumen, ideas clave, personajes y repaso por capítulo)",
     "leer fotos (OCR), PDFs y documentos adjuntos",
     "traducir texto, documentos, fotos y audios",
     "transcribir audios",
@@ -128,7 +129,7 @@ def resolution_fallback(question: str = "") -> str:
         )
     return (
         "Te ayudo a resolverlo: contame el dato que falta o pasame el archivo, y "
-        "lo trabajo con lo que tengo. Puedo buscar en internet, leer fotos y PDF, "
-        "traducir, transcribir audio, generar imágenes, leer en voz alta y armar "
-        "archivos PDF, Word y Excel."
+        "lo trabajo con lo que tengo. Puedo buscar en internet, analizar textos "
+        "largos y capítulos, leer fotos y PDF, traducir, transcribir audio, generar "
+        "imágenes, leer en voz alta y armar archivos PDF, Word y Excel."
     )
