@@ -60,9 +60,9 @@ def test_read_aloud_requests_are_recognized():
         assert not is_tts_request(text), text
 
 
-def test_tts_and_translation_requests_skip_web_search():
+def test_tts_requests_skip_web_search():
     assert is_tool_request("leé la última respuesta en voz alta")
-    assert is_tool_request("traducí al inglés: hola mundo")
+    assert not is_tool_request("Decime cuánto cuesta la renovación del DNI")
 
 
 def test_clean_speech_text_strips_markdown():

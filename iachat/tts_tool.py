@@ -129,9 +129,12 @@ class AudioStore:
 
 # --- read-aloud intent ----------------------------------------------------
 
-_DIRECT_READ = re.compile(
+_STRONG_READ = re.compile(
     r"\b(?:lee(?:me|lo|la|los|las|selo|sela)?|leelo|leela|leal[oa]s?|"
-    r"deci(?:me|lo|la|melo|mela)?|dilo|dila|reproducime|reproducilo|reproduci)\b"
+    r"reproducime|reproducilo|reproduci)\b"
+)
+_SPEECH_COMMAND = re.compile(
+    r"\b(?:deci(?:me|lo|la|melo|mela)?|dilo|dila)\b"
 )
 _AUDIO_TARGET = re.compile(
     r"\b(?:en\s+voz\s+alta|en\s+audio|a\s+audio|en\s+voz|a\s+voz|como\s+audio|"
@@ -165,14 +168,17 @@ def is_tts_request(text: str) -> bool:
     if not value or len(value) > 1500:
         return False
     folded = _fold(value)
-    direct = bool(_DIRECT_READ.search(folded))
-    if _EXPLANATION_START.match(folded) and not direct:
+    strong = bool(_STRONG_READ.search(folded))
+    command = strong or bool(_SPEECH_COMMAND.search(folded))
+    if _EXPLANATION_START.match(folded) and not command:
         return False
-    if direct:
+    if strong:
         return True
     if _MAKE_AUDIO.search(folded):
         return True
-    if _AUDIO_TARGET.search(folded) and _ASK_READ.search(folded) and _READ_ANY.search(folded):
+    if _AUDIO_TARGET.search(folded) and (
+        command or (_ASK_READ.search(folded) and _READ_ANY.search(folded))
+    ):
         return True
     if _SAY_AUDIO.search(folded):
         return True

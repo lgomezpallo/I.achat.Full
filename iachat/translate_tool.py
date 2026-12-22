@@ -108,6 +108,17 @@ _COMMAND_WORDS = {
     "pasame", "pasalo", "pasa", "pasar", "pasá", "converti", "convertir",
     "convertime", "convertilo", "decilo", "decime",
 }
+_REFERENCE_WORDS = {
+    "tu", "respuesta", "anterior", "ultima", "ultimo", "lo", "que",
+    "dijiste", "respondiste", "escribiste", "mensaje", "siguiente", "estas",
+    "estos", "estas", "palabras", "frase", "oracion", "eso", "aquel",
+    "aquello", "mi", "para", "por", "favor", "please", "podrias", "podes",
+    "quiero", "necesito", "this", "that", "it", "your", "answer",
+    "response", "last", "message", "said", "wrote", "what", "the", "text",
+    "los", "las", "un", "una", "documento", "documentos", "archivo",
+    "archivos", "foto", "fotos", "imagen", "imagenes", "audio", "pdf",
+    "captura", "pantalla", "adjunto", "adjuntos", "transcripcion",
+}
 _SECTION = re.compile(r"\[(?:DOCUMENTO|AUDIO): (.*?)\]\n(.*?)\n\[/(?:DOCUMENTO|AUDIO)\]", re.S)
 _ASSISTANT_REQUEST = re.compile(
     r"\b(?:tu\s+respuesta|respuesta\s+anterior|lo\s+que\s+(?:dijiste|respondiste|escribiste)|"
@@ -188,6 +199,16 @@ def translation_request(text: str) -> TranslationRequest | None:
         return None
     target = LANGUAGES[target_match.group(1)]
     source = _inline_source(value, target_match)
+    if source is None:
+        # Without inline text the order must name only the command, a
+        # reference or the target language; otherwise the normal chat answers
+        # it (for example "Traducí cómo se dice buen día en italiano").
+        for word in re.findall(r"[a-z0-9]+", folded):
+            if (word in _COMMAND_WORDS or word in _LANG_SET
+                    or word in _REFERENCE_WORDS
+                    or re.fullmatch(r"(?:traduc\w*|translate|converti\w*|convertir|pasa\w*|pasar)", word)):
+                continue
+            return None
     return TranslationRequest(target=target, source=source,
                               from_context=source is None)
 
@@ -362,9 +383,14 @@ def translation_answer(results: list[tuple[str, str, bool, dict | None]],
     """Markdown answer for inline text, documents, photos or transcripts."""
     parts = []
     for name, translated, truncated, file_info in results:
-        label = "" if _fold(str(name or "")) in ("texto", "texto anterior") else " de " + str(name)
-        heading = "**Traducción al " + target + label + ":**"
+        from_text = _fold(str(name or "")) in ("texto", "texto anterior")
         body = str(translated or "").strip()
+        if from_text and not file_info and not truncated:
+            # A short inline text is answered with the translation itself.
+            parts.append(body)
+            continue
+        label = "" if from_text else " de " + str(name)
+        heading = "**Traducción al " + target + label + ":**"
         if truncated:
             body += "\n\n(El texto original era más largo: traduje la primera parte.)"
         if file_info and len(body) > INLINE_PREVIEW_CHARS:

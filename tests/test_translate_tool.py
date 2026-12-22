@@ -45,15 +45,18 @@ def test_non_orders_and_missing_target_are_ignored():
         "traducí este texto",
         "¿cómo se traduce hola al inglés?",
         "la traducción al inglés es difícil",
+        "Traducí cómo se dice buen día en italiano",
         "hola mundo",
         "",
     ):
         assert translation_request(text) is None, text
 
 
-def test_translation_requests_skip_web_search():
-    assert is_tool_request("traducí al inglés: hola mundo")
-    assert is_tool_request("translate this to English: hello")
+def test_translation_orders_do_not_trigger_local_tools():
+    # The web planner already treats translation as self-contained.
+    assert not is_tool_request("traducí al inglés: hola mundo")
+    assert not is_tool_request("translate this to English: hello")
+    assert is_tool_request("leé la última respuesta en voz alta")
 
 
 def test_split_for_translation_respects_limit_and_paragraphs():
@@ -120,8 +123,9 @@ def test_chat_translates_inline_text_without_model_chat(monkeypatch, tmp_path):
     response = client.post("/api/chat", json={"text": "traducí al inglés: hola mundo"})
     assert response.status_code == 200, response.text
     body = response.json()
-    assert "Hello world" in body["answer"] and "inglés" in body["answer"]
+    assert body["answer"] == "Hello world"
     assert backend.calls and backend.calls[0][-1]["content"] == "hola mundo"
+    assert "inglés" in backend.calls[0][0]["content"]
 
 
 def test_chat_translates_attached_document_and_offers_download(monkeypatch, tmp_path):
