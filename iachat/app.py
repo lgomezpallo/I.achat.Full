@@ -744,6 +744,19 @@ def chat(message: MessageInput, request: Request, background_tasks: BackgroundTa
             inline_text = inline_analysis_text(message.text)
             if inline_text:
                 analysis_items = [("texto pegado", inline_text)]
+        # A new explicit order in a conversation that already carries a stored
+        # book (for example "resumí bien el primer capítulo") reuses that text
+        # for the full chapter analysis instead of the short chat snippet.
+        if not analysis_items and not documents and not message.attachments:
+            try:
+                stored_text = store.document_context(conversation_id, owner)
+            except Exception:
+                stored_text = ""
+            if stored_text:
+                analysis_items = [
+                    item for item in sources_from_documents(stored_text)
+                    if item[0] not in audio_names
+                ]
         if analysis_items:
             try:
                 backend = get_backend()

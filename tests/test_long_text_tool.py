@@ -315,6 +315,52 @@ def test_upload_without_text_inherits_previous_analysis_request(monkeypatch, tmp
     assert "Contenido de archivos adjuntos" in last_call[-1]["content"]
 
 
+def test_new_analysis_order_reuses_stored_book_and_picks_numbered_chapter(monkeypatch, tmp_path):
+    backend = AnalysisBackend()
+    _chat_setup(monkeypatch, tmp_path, backend)
+    blurb = "Contratapa con la sinopsis comercial del libro. " * 10
+    body = (
+        "Texto narrativo con un detalle distintivo del capítulo. " * 400
+    ).strip() + "\n\n"
+    book = (
+        blurb.strip() + "\n\nCapítulo 1\nMARCADOR UNO " + body
+        + "Capítulo 2\nMARCADOR DOS " + body
+    )
+    first = client.post("/api/chat", json={
+        "text": "Quiero que analices el primer capítulo del libro",
+        "attachments": [{
+            "name": "libro.txt",
+            "content_base64": base64.b64encode(book.encode()).decode(),
+        }],
+    })
+    assert first.status_code == 200, first.text
+    cid = first.json()["conversation_id"]
+    calls_before = len(backend.calls)
+    retry = client.post("/api/chat", json={
+        "conversation_id": cid,
+        "text": "Resumime bien el primer capítulo: situación, personajes y ambientes.",
+    })
+    assert retry.status_code == 200, retry.text
+    answer = retry.json()["answer"]
+    assert "Análisis de «libro.txt»" in answer
+    assert len(backend.calls) > calls_before
+    first_prompt = backend.calls[calls_before][0]["content"]
+    assert "MARCADOR UNO" in first_prompt
+    assert "sinopsis comercial" not in first_prompt
+    assert "MARCADOR DOS" not in first_prompt
+
+
+def test_stored_document_cut_at_limit_still_reads_its_text():
+    from iachat.translate_tool import sources_from_documents
+
+    stored = "[DOCUMENTO: grande.epub]\n" + "Texto del libro. " * 30_000
+    stored = stored[:240_000]
+    assert "[/DOCUMENTO]" not in stored
+    items = sources_from_documents(stored)
+    assert items and items[0][0] == "grande.epub"
+    assert items[0][1].startswith("Texto del libro.")
+
+
 def test_conversation_document_context_is_bounded_and_deleted(monkeypatch, tmp_path):
     store = ConversationStore(str(tmp_path / "docs.db"))
     store.put("c-doc", [{"role": "user", "content": "hola"}], "alice", "")

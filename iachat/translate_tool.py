@@ -119,7 +119,10 @@ _REFERENCE_WORDS = {
     "archivos", "foto", "fotos", "imagen", "imagenes", "audio", "pdf",
     "captura", "pantalla", "adjunto", "adjuntos", "transcripcion",
 }
-_SECTION = re.compile(r"\[(?:DOCUMENTO|AUDIO): (.*?)\]\n(.*?)\n\[/(?:DOCUMENTO|AUDIO)\]", re.S)
+# The last block may be cut at the storage limit, so accept a missing closing tag.
+_SECTION = re.compile(
+    r"\[(?:DOCUMENTO|AUDIO): (.*?)\]\n(.*?)(?:\n\[/(?:DOCUMENTO|AUDIO)\]|\Z)", re.S
+)
 _ASSISTANT_REQUEST = re.compile(
     r"\b(?:tu\s+respuesta|respuesta\s+anterior|lo\s+que\s+(?:dijiste|respondiste|escribiste)|"
     r"your\s+(?:answer|response)|what\s+you\s+(?:said|wrote))\b"
