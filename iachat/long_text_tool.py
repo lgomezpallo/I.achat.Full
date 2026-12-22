@@ -168,6 +168,64 @@ def requested_chapter(focus: str):
     return None
 
 
+_ACCENT_FOLD = str.maketrans("áàäâéèëêíìïîóòöôúùüûñ", "aaaaeeeeiiiioooouuuun")
+_TITLE_CHAPTER = re.compile(
+    r"^(?:capitulo|chapter|parte|part|libro|book|tomo)\s+(?:n[º°.]?\s*)?"
+    r"(\d{1,3}|[ivxlcdm]{1,6}|[a-z]+)\b"
+)
+_TITLE_BARE_NUMBER = re.compile(r"^(\d{1,3})(?:\s*[.:\-–—)]|\s|$)")
+_FRONT_MATTER = re.compile(
+    r"^(?:portada|portadilla|cubierta|creditos|derechos de autor|copyright|"
+    r"indice|tabla de contenidos|contenido|contenidos|sinopsis|contraportada|"
+    r"contratapa|dedicatoria|epigrafe|guarda|pagina de titulo|nota preliminar)$"
+)
+
+
+def _title_chapter_number(title: str):
+    """Chapter number stated by a section title like «Capítulo 2» or «2. Inicio»."""
+    value = " ".join(str(title or "").split()).translate(_ACCENT_FOLD).casefold()
+    if not value:
+        return None
+    match = _TITLE_CHAPTER.match(value)
+    if match is None:
+        match = _TITLE_BARE_NUMBER.match(value)
+        if match is None:
+            return None
+        token = match.group(1)
+        if not token.isdigit():
+            return None
+        number = int(token)
+        return number if 1 <= number <= 300 else None
+    token = match.group(1)
+    if token.isdigit():
+        number = int(token)
+        return number if 1 <= number <= 300 else None
+    if token in _ORDINAL_CHAPTERS:
+        return _ORDINAL_CHAPTERS[token]
+    if re.fullmatch(r"[ivxlcdm]{1,6}", token):
+        number = _roman_to_int(token)
+        return number if number > 0 else None
+    return None
+
+
+def _select_section(sections: list[Section], wanted):
+    """Index of the section asked for: by explicit chapter title, else by position."""
+    numbered = [_title_chapter_number(section.title) for section in sections]
+    if wanted == "last":
+        matches = [index for index, number in enumerate(numbered) if number is not None]
+        return matches[-1] if matches else len(sections) - 1
+    for index, number in enumerate(numbered):
+        if number == wanted:
+            return index
+    # No numbered title: count sections, skipping obvious front matter.
+    start = 0
+    while start < len(sections) and _FRONT_MATTER.match(
+        " ".join(sections[start].title.split()).translate(_ACCENT_FOLD).casefold()
+    ):
+        start += 1
+    return start + int(wanted) - 1
+
+
 def _heading_title(line: str) -> str | None:
     value = line.strip()
     if not value or len(value) > 120 or not _HEADING.match(value):
@@ -222,10 +280,11 @@ def split_chapters(text: str) -> tuple[list[Section], bool]:
 
 _CHUNK_PROMPT = (
     "Sos un analista de textos. Resumí el siguiente fragmento de «{name}»{label}.\n"
-    "Escribí en el idioma del pedido, en 4 o 5 frases corridas, sin título y sin "
-    "viñetas: qué pasa, qué ideas o datos aporta y qué personajes, nombres o "
-    "conceptos aparecen. Usá solo lo que está en el fragmento: no inventes hechos, "
-    "nombres ni citas.\n"
+    "Escribí en el idioma del pedido, en 5 a 8 frases corridas, sin título y sin "
+    "viñetas: qué pasa, qué ideas o datos aporta, y qué personajes (cómo son o qué "
+    "hacen), lugares, nombres o conceptos aparecen. Tené en cuenta el pedido del "
+    "usuario. Usá solo lo que está en el fragmento: no inventes hechos, nombres ni "
+    "citas.\n"
     "{focus}"
     "FRAGMENTO:\n{text}"
 )
@@ -236,14 +295,17 @@ _SYNTHESIS_PROMPT = (
     "{coverage}"
     "{focus}"
     "Escribí en el idioma del pedido un análisis en Markdown, breve y concreto, "
-    "con estas secciones y ningún texto antes del primer título:\n"
+    "que responda al pedido del usuario y sin texto antes del primer título. "
+    "Si el pedido nombra puntos concretos (por ejemplo situación, personajes, "
+    "ambientes o lugares, diálogos), usá cada punto pedido como título «## ...» y "
+    "contestalo. Si el pedido no nombra puntos, usá estas secciones:\n"
     "## Resumen general\n(4 a 6 líneas)\n"
     "## Ideas clave\n(4 a 7 viñetas)\n"
     "## Personajes o conceptos\n(solo si aparecen; 3 a 6 viñetas)\n"
     "## Para tener en cuenta\n(2 a 4 viñetas sobre tono, estructura y usos posibles "
     "según el pedido)\n"
     "Usá solo la información de las notas: no inventes datos, nombres ni citas. "
-    "No repitas la lista de {units}.\n\n"
+    "Si algo pedido no está en las notas, decilo. No repitas la lista de {units}.\n\n"
     "NOTAS:\n{notes}"
 )
 
@@ -347,7 +409,7 @@ def analyze_text(backend, name: str, text: str, focus: str = "",
     if has_chapters:
         wanted = requested_chapter(focus)
         if wanted is not None:
-            target = len(sections) - 1 if wanted == "last" else int(wanted) - 1
+            target = _select_section(sections, wanted)
             if 0 <= target < len(sections):
                 sections = [sections[target]]
                 chapter_selected = True

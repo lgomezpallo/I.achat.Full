@@ -152,6 +152,48 @@ def test_analyze_text_focuses_requested_chapter_only():
     assert result["partial"] is False
 
 
+def test_first_chapter_prefers_numbered_title_and_skips_front_matter():
+    backend = AnalysisBackend()
+    blurb = "Contratapa con la sinopsis comercial del libro. " * 5
+    body = "Contenido narrativo del capítulo. " * 15
+    text = (
+        blurb.strip() + "\n\n"
+        "Capítulo 1\nINICIO UNO " + body + "\n\n"
+        "Capítulo 2\nINICIO DOS " + body + "\n\n"
+        "Epílogo\nCIERRE " + body
+    )
+    result = analyze_text(
+        backend, "libro.epub", text,
+        focus="Quiero que me hagas un resumen del primer capítulo. "
+              "Decime situación, personajes y ambientes o lugares.",
+    )
+    assert [s["title"] for s in result["sections"]] == ["Capítulo 1"]
+    first_prompt = backend.calls[0][0]["content"]
+    assert "INICIO UNO" in first_prompt
+    assert "sinopsis comercial" not in first_prompt
+    assert "INICIO DOS" not in first_prompt and "CIERRE" not in first_prompt
+    synthesis_prompt = backend.calls[-1][0]["content"]
+    assert "responda al pedido del usuario" in synthesis_prompt
+    assert "resumen del primer capítulo" in synthesis_prompt
+
+
+def test_chapter_selection_takes_titles_and_last_numbered_chapter():
+    body = "Contenido narrativo del capítulo. " * 15
+    variants = (
+        ("## Capítulo II\nMARCA II " + body + "\n\n## Capítulo III\nMARCA III " + body,
+         "analizá el capítulo 2", "Capítulo II"),
+        ("## 3. El final\nMARCA TRES " + body + "\n\n## 4. Otra\nMARCA CUATRO " + body,
+         "resumí el capítulo tres", "3. El final"),
+        ("## Capítulo 1\nMARCA A " + body + "\n\n## Capítulo 2\nMARCA B " + body
+         + "\n\n## Epílogo\nMARCA C " + body,
+         "resumí el último capítulo", "Capítulo 2"),
+    )
+    for text, focus, expected in variants:
+        backend = AnalysisBackend()
+        result = analyze_text(backend, "libro.epub", text, focus=focus)
+        assert [s["title"] for s in result["sections"]] == [expected], focus
+
+
 def test_analyze_text_provider_failures_and_empty_input():
     class Broken:
         def answer(self, messages, images=None):
