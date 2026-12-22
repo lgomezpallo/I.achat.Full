@@ -151,14 +151,21 @@ def test_analysis_filename_is_safe():
 
 
 def test_long_extraction_limits_are_opt_in():
-    big = "a" * 2_000_001
+    big = "a" * 8_000_001
     attachment = type("A", (), {
         "name": "libro.txt", "content_base64": base64.b64encode(big.encode()).decode(),
     })()
     with pytest.raises(AttachmentError):
         extract([attachment])
-    text, _ = extract([attachment], max_file_bytes=8_000_000, max_chars=240_000)
+    medium = "a" * 4_000_000
+    attachment = type("A", (), {
+        "name": "libro.txt", "content_base64": base64.b64encode(medium.encode()).decode(),
+    })()
+    text, _ = extract([attachment], max_chars=240_000)
     assert "aaaa" in text
+    assert len(text) < 240_100
+    with pytest.raises(AttachmentError):
+        extract([attachment], max_file_bytes=2_000_000)
 
 
 def _chat_setup(monkeypatch, tmp_path, backend):

@@ -11,7 +11,7 @@ Chat conversacional independiente de proveedores. Toda inferencia pasa por **Rou
 - memoria explícita y editable entre conversaciones;
 - control de conversaciones: renombrar, fijar, archivar, mover y exportar a PDF o Markdown;
 - acciones por mensaje: copiar, regenerar la última respuesta y editar el último turno;
-- adjuntos por turno: hasta tres documentos (PDF, DOCX, XLSX, TXT, MD, CSV, JSON, HTML) y hasta cinco imágenes (JPG, PNG, WebP) de 2 MB cada una, extraídos localmente;
+- adjuntos por turno: hasta tres documentos de hasta 8 MB (PDF, EPUB, DOCX, XLSX, PPTX, ODT, ODS, ODP, RTF, TXT, MD, CSV, JSON, HTML, XML, YAML y otros formatos de texto) y hasta cinco imágenes (JPG, PNG, WebP) de 2 MB cada una, extraídos localmente;
 - análisis de textos largos, libros y capítulos adjuntos: con un pedido explícito (por ejemplo «analizá este capítulo» o «resumí el libro por capítulos») acepta documentos de hasta 8 MB y 240 000 caracteres, detecta capítulos, resume hasta 120 000 caracteres en cuatro fragmentos y entrega resumen general, ideas clave, personajes y repaso por capítulo en un Markdown descargable; si el texto supera el límite analizado, lo aclara y ofrece seguir con la continuación;
 - búsqueda web acotada sobre RSS públicos, con lectura de páginas HTTPS para verificar los datos;
 - archivos propios descargables (`.txt`, `.md`, `.csv`, `.json`, `.html`, `.pdf`, `.docx`, `.xlsx`) creados o editados desde el chat;
