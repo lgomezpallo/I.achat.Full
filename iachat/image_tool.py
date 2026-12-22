@@ -241,7 +241,8 @@ def _valid_image(data: bytes) -> str | None:
 
 
 def _cloudflare_target() -> tuple[str, str] | None:
-    token = os.getenv("CLOUDFLARE_API_TOKEN", "").strip()
+    token = (os.getenv("CLOUDFLARE_API_TOKEN", "").strip()
+             or os.getenv("WORKERS_AI_API", "").strip())
     account = os.getenv("CLOUDFLARE_ACCOUNT_ID", "").strip()
     base = os.getenv("CLOUDFLARE_WORKERS_AI_BASE_URL", "").strip().rstrip("/")
     if not account and base:

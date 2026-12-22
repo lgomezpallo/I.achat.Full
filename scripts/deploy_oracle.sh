@@ -272,7 +272,7 @@ if sudo -n test -e "$dropin"; then
   dropin_existed=1
 fi
 dropin_changed=1
-printf '[Service]\nEnvironmentFile=%s\nEnvironmentFile=/etc/iachat/google-oidc.env\nEnvironmentFile=/etc/iachat/auth.env\nEnvironment=ROUTER_URL=%s\nEnvironment=IACHAT_BACKEND=router\n' "$router_env" "$router_url" | sudo -n tee "$dropin" >/dev/null
+printf '[Service]\nEnvironmentFile=%s\nEnvironmentFile=/etc/iachat/google-oidc.env\nEnvironmentFile=/etc/iachat/auth.env\nEnvironmentFile=-/etc/iachat/image.env\nEnvironment=ROUTER_URL=%s\nEnvironment=IACHAT_BACKEND=router\n' "$router_env" "$router_url" | sudo -n tee "$dropin" >/dev/null
 sudo -n systemctl daemon-reload
 sudo -n systemctl restart iachat
 sudo -n systemctl is-active --quiet iachat

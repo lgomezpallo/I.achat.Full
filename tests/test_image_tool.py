@@ -82,6 +82,7 @@ def test_image_requests_skip_web_search():
 
 def test_pollinations_is_used_without_credentials_and_validated(monkeypatch):
     monkeypatch.delenv("CLOUDFLARE_API_TOKEN", raising=False)
+    monkeypatch.delenv("WORKERS_AI_API", raising=False)
     monkeypatch.delenv("CLOUDFLARE_ACCOUNT_ID", raising=False)
     monkeypatch.delenv("CLOUDFLARE_WORKERS_AI_BASE_URL", raising=False)
     seen = {}
@@ -131,6 +132,22 @@ def test_cloudflare_is_tried_first_when_configured(monkeypatch):
     )
     assert calls[0][1] == {"Authorization": "Bearer test-token"}
     assert calls[0][2] == {"prompt": "un faro"}
+
+
+def test_workers_ai_api_alias_is_used_as_token(monkeypatch):
+    monkeypatch.delenv("CLOUDFLARE_API_TOKEN", raising=False)
+    monkeypatch.setenv("WORKERS_AI_API", "alias-token")
+    monkeypatch.setenv("CLOUDFLARE_ACCOUNT_ID", "account123")
+    seen = []
+
+    def fake_post(url, headers, json, timeout):
+        seen.append(headers)
+        return _Response()
+
+    monkeypatch.setattr("iachat.image_tool.httpx.post", fake_post)
+    data, mime, provider = generate_image("un faro")
+    assert provider == "cloudflare"
+    assert seen[0] == {"Authorization": "Bearer alias-token"}
 
 
 def test_cloudflare_failure_falls_back_to_pollinations(monkeypatch):
