@@ -19,9 +19,11 @@ from .translate_tool import split_for_translation
 
 MAX_INPUT_CHARS = 1_000_000
 MIN_INLINE_CHARS = 1_200
-CHUNK_CHARS = 15_000
-MAX_CHUNKS = 10
-MAX_NOTE_CHARS = 700
+# The Router takes tens of seconds per call; four 30k-char fragments cover a
+# 120k-char text (a long chapter or several short ones) in at most 5 calls.
+CHUNK_CHARS = 30_000
+MAX_CHUNKS = 4
+MAX_NOTE_CHARS = 800
 MAX_FOCUS_CHARS = 400
 MAX_NOTES_PROMPT_CHARS = 18_000
 MAX_SYNTHESIS_CHARS = 12_000
@@ -153,7 +155,7 @@ def split_chapters(text: str) -> tuple[list[Section], bool]:
 
 _CHUNK_PROMPT = (
     "Sos un analista de textos. Resumí el siguiente fragmento de «{name}»{label}.\n"
-    "Escribí en el idioma del pedido, en 3 o 4 frases corridas, sin título y sin "
+    "Escribí en el idioma del pedido, en 4 o 5 frases corridas, sin título y sin "
     "viñetas: qué pasa, qué ideas o datos aporta y qué personajes, nombres o "
     "conceptos aparecen. Usá solo lo que está en el fragmento: no inventes hechos, "
     "nombres ni citas.\n"

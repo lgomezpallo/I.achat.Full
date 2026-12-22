@@ -117,7 +117,7 @@ def test_analyze_text_maps_each_chapter_and_synthesizes():
 
 def test_analyze_text_bounds_chunks_and_reports_partial_coverage():
     backend = AnalysisBackend()
-    text = ("Frase larga para rellenar el texto sin encabezados. " * 90 + "\n\n") * 12
+    text = ("Frase larga para rellenar el texto sin encabezados. " * 90 + "\n\n") * 24
     assert len(text) > CHUNK_CHARS * 3
     result = analyze_text(backend, "nota.txt", text, max_chunks=2)
     assert result["chunks_used"] == 2  # two fragments; synthesis is extra
