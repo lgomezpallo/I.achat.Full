@@ -225,7 +225,7 @@ def delete_my_account(payload: AccountDeleteInput, request: Request, response: R
 
 class AttachmentInput(BaseModel):
     name: str = Field(min_length=1, max_length=180)
-    content_base64: str = Field(min_length=1, max_length=3000000)
+    content_base64: str = Field(min_length=1, max_length=11000000)
 
 class MessageInput(BaseModel):
     conversation_id: str | None = None
@@ -413,21 +413,26 @@ def chat(message: MessageInput, request: Request, background_tasks: BackgroundTa
     # rejection cannot leave an edited message without its answer.
     quota_reserved = False
     from .attachments import extract, extract_images, AttachmentError
+    from .audio_tool import AUDIO_EXTENSIONS, extract_audio, AudioError
     if not message.text.strip() and not message.attachments and not message.regenerate:
         raise HTTPException(422, "empty_message")
     try:
         documents = []
         image_files = []
+        audio_files = []
         for attachment in message.attachments:
             ext = attachment.name.lower().rsplit(".", 1)[-1]
             if ext in ("jpg", "jpeg", "png", "webp"):
                 image_files.append(attachment)
+            elif ext in AUDIO_EXTENSIONS:
+                audio_files.append(attachment)
             else:
                 documents.append(attachment)
         document_context, document_names = extract(documents)
         images, image_names = extract_images(image_files)
-        attachment_names = document_names + image_names
-    except AttachmentError as exc:
+        audio_items, audio_names = extract_audio(audio_files)
+        attachment_names = document_names + image_names + audio_names
+    except (AttachmentError, AudioError) as exc:
         raise HTTPException(422, str(exc)) from exc
     conversation_id = message.conversation_id or str(uuid4())
     history = store.get(conversation_id, owner)
@@ -510,6 +515,35 @@ def chat(message: MessageInput, request: Request, background_tasks: BackgroundTa
     if not quota_reserved:
         _reserve_turn(owner)
         quota_reserved = True
+    # Audio attachments are transcribed before any answer. An audio-only
+    # message gets the transcript itself, with no text model involved; with
+    # text, images or documents the transcript joins the attachment data.
+    if audio_items and not regen and not edit_last:
+        from .audio_tool import transcribe_audio, audio_transcript_answer
+        audio_sections: list[tuple[str, str]] = []
+        lost_audio: list[str] = []
+        for name, raw, mime in audio_items:
+            try:
+                transcript = transcribe_audio(raw, name, mime)
+                audio_sections.append((name, transcript))
+            except Exception:
+                logger.warning("IACHAT_AUDIO_TRANSCRIPTION_FAILED")
+                lost_audio.append(name)
+        if audio_sections:
+            audio_context = "\n\n".join(
+                "[AUDIO: " + name + "]\n" + transcript + "\n[/AUDIO]"
+                for name, transcript in audio_sections
+            )
+            document_context = (
+                document_context + "\n\n" + audio_context
+                if document_context else audio_context
+            )
+        if not message.text.strip() and not documents and not image_files:
+            answer = audio_transcript_answer(audio_sections, lost_audio)
+            updated = [*history, {"role": "user", "content": visible_text},
+                       {"role": "assistant", "content": answer}]
+            _save_chat_history(conversation_id, updated, owner, message.project.strip())
+            return MessageOutput(conversation_id=conversation_id, answer=answer, history=updated)
     # Counting words is exact and local: a model cannot count reliably and
     # must never answer that it has no tool for it.
     if message.text.strip() and not message.attachments and not regen and not edit_last:
