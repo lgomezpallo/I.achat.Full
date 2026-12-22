@@ -192,6 +192,14 @@ if ! rsync -a --checksum --exclude='.git/' --exclude='.venv/' --exclude='__pycac
 fi
 "$app/.venv/bin/python" -m pip install -e "$app" --disable-pip-version-check -q
 "$app/.venv/bin/python" -m compileall -q "$app/iachat"
+# Local background-removal model (U2Netp). Best effort: IAchat also downloads
+# it on first use; pre-downloading keeps the first request fast.
+mkdir -p "$app/models"
+if IACHAT_BG_MODEL_DIR="$app/models" "$app/.venv/bin/python" -c "from iachat.bg_tool import ensure_model; ensure_model()"; then
+  echo "Recorte de fondo: modelo local listo"
+else
+  echo "::warning::No se pudo preparar el modelo de recorte de fondo; se descargará al primer uso."
+fi
 # Local OCR engines for photos and scanned PDFs. Best effort: missing
 # packages must not block a release; the OCR answer reports unavailability.
 if ! command -v tesseract >/dev/null 2>&1 || ! command -v pdftoppm >/dev/null 2>&1; then
@@ -283,7 +291,7 @@ if sudo -n test -e "$dropin"; then
   dropin_existed=1
 fi
 dropin_changed=1
-printf '[Service]\nEnvironmentFile=%s\nEnvironmentFile=/etc/iachat/google-oidc.env\nEnvironmentFile=/etc/iachat/auth.env\nEnvironmentFile=-/etc/iachat/image.env\nEnvironmentFile=-/etc/iachat/audio.env\nEnvironment=ROUTER_URL=%s\nEnvironment=IACHAT_BACKEND=router\n' "$router_env" "$router_url" | sudo -n tee "$dropin" >/dev/null
+printf '[Service]\nEnvironmentFile=%s\nEnvironmentFile=/etc/iachat/google-oidc.env\nEnvironmentFile=/etc/iachat/auth.env\nEnvironmentFile=-/etc/iachat/image.env\nEnvironmentFile=-/etc/iachat/audio.env\nEnvironment=ROUTER_URL=%s\nEnvironment=IACHAT_BACKEND=router\nEnvironment=IACHAT_BG_MODEL_DIR=%s/models\n' "$router_env" "$router_url" "$app" | sudo -n tee "$dropin" >/dev/null
 sudo -n systemctl daemon-reload
 sudo -n systemctl restart iachat
 sudo -n systemctl is-active --quiet iachat

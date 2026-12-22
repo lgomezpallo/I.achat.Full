@@ -369,6 +369,8 @@ def is_tool_request(text: str) -> bool:
         return False
     from .image_tool import is_image_request
     from .places_tool import has_live_lookup
+    from .translate_tool import translation_request
+    from .tts_tool import is_tts_request
     return bool(
         _calc_expr(text)
         or (_NOW_QUESTION.search(text) and len(text.split()) <= 14)
@@ -379,6 +381,8 @@ def is_tool_request(text: str) -> bool:
         or has_python_request(text)
         or is_image_request(text)
         or has_live_lookup(text)
+        or bool(translation_request(text))
+        or is_tts_request(text)
     )
 
 

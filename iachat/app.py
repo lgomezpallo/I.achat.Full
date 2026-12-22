@@ -28,6 +28,8 @@ from .file_workspace import FileWorkspace, WorkspaceError, parse_generated_file
 file_workspace = FileWorkspace(os.getenv("IACHAT_DB", "iachat.db"))
 from .image_tool import ImageStore
 image_store = ImageStore(os.getenv("IACHAT_DB", "iachat.db"))
+from .tts_tool import AudioStore
+audio_store = AudioStore(os.getenv("IACHAT_DB", "iachat.db"))
 from .structured_data import StructuredStore, handle as handle_structured_chat
 structured_store = StructuredStore(os.getenv("IACHAT_DB", "iachat.db"))
 
@@ -216,7 +218,8 @@ def delete_my_account(payload: AccountDeleteInput, request: Request, response: R
     if not deleted:
         raise HTTPException(404, "account_not_found")
     for cleanup in (lambda: file_workspace.delete_all(username),
-                    lambda: structured_store.delete_all(username)):
+                    lambda: structured_store.delete_all(username),
+                    lambda: audio_store.delete_all(username)):
         try:
             cleanup()
         except Exception:
@@ -545,6 +548,40 @@ def chat(message: MessageInput, request: Request, background_tasks: BackgroundTa
                        {"role": "assistant", "content": answer}]
             _save_chat_history(conversation_id, updated, owner, message.project.strip())
             return MessageOutput(conversation_id=conversation_id, answer=answer, history=updated)
+    # Removing the background of attached photos runs a local model and
+    # returns a transparent PNG instead of asking the text model to edit it.
+    if image_files and not regen and not edit_last:
+        from .bg_tool import BgError, MAX_IMAGES, bg_answer, is_bg_request, remove_background
+        if is_bg_request(message.text):
+            from .ocr_tool import image_bytes
+            bg_results: list[tuple[str, str]] = []
+            bg_failed: list[str] = []
+            bg_skipped: list[str] = []
+            bg_unavailable = False
+            for position, attachment in enumerate(image_files):
+                safe_name = PurePath(attachment.name.replace("\\", "/")).name[:180]
+                if position >= MAX_IMAGES:
+                    bg_skipped.append(safe_name)
+                    continue
+                try:
+                    safe_name, raw = image_bytes(attachment)
+                    bg_data = remove_background(raw)
+                    bg_id = image_store.save(owner, "sin fondo: " + safe_name,
+                                             "local-u2netp", "image/png", bg_data)
+                    bg_results.append((safe_name, bg_id))
+                except BgError as exc:
+                    if str(exc) in ("bg_engine_unavailable", "bg_model_unavailable"):
+                        bg_unavailable = True
+                    logger.warning("IACHAT_BG_REMOVAL_FAILED")
+                    bg_failed.append(safe_name)
+                except Exception:
+                    logger.warning("IACHAT_BG_REMOVAL_FAILED")
+                    bg_failed.append(safe_name)
+            answer = bg_answer(bg_results, bg_failed, bg_unavailable, bg_skipped)
+            updated = [*history, {"role": "user", "content": visible_text},
+                       {"role": "assistant", "content": answer}]
+            _save_chat_history(conversation_id, updated, owner, message.project.strip())
+            return MessageOutput(conversation_id=conversation_id, answer=answer, history=updated)
     # Explicit text extraction from attached photos, PDFs or documents runs
     # local OCR and returns the exact text instead of a model rewrite.
     if (message.attachments and (image_files or documents) and not regen
@@ -579,6 +616,68 @@ def chat(message: MessageInput, request: Request, background_tasks: BackgroundTa
                        {"role": "assistant", "content": answer}]
             _save_chat_history(conversation_id, updated, owner, message.project.strip())
             return MessageOutput(conversation_id=conversation_id, answer=answer, history=updated)
+    # Explicit translation orders with a target language translate inline
+    # text, attached documents, transcripts or photos with a strict prompt.
+    # Documents and long translations also become a downloadable text file.
+    if message.text.strip() and not regen and not edit_last:
+        from .translate_tool import (
+            source_from_history, sources_from_documents, translate_items,
+            translation_answer, translation_failure_answer, translation_filename,
+            translation_request,
+        )
+        translation = translation_request(message.text)
+        if translation is not None:
+            items: list[tuple[str, str]] = []
+            if translation.source:
+                items = [("texto", translation.source)]
+            else:
+                items = sources_from_documents(document_context)
+            if not items and image_files:
+                from .ocr_tool import image_bytes, ocr_image
+                for attachment in image_files:
+                    safe_name = PurePath(attachment.name.replace("\\", "/")).name[:180]
+                    try:
+                        safe_name, raw = image_bytes(attachment)
+                        recognized = ocr_image(raw)
+                    except Exception:
+                        recognized = ""
+                    if recognized:
+                        items.append((safe_name, recognized))
+            if not items and translation.from_context:
+                previous = source_from_history(history, message.text)
+                if previous:
+                    items = [("texto anterior", previous)]
+            if items:
+                try:
+                    translated_items = translate_items(
+                        get_backend(), items, translation.target
+                    )
+                except Exception:
+                    logger.warning("IACHAT_TRANSLATION_FAILED")
+                    answer = translation_failure_answer()
+                    updated = [*history, {"role": "user", "content": visible_text},
+                               {"role": "assistant", "content": answer}]
+                    _save_chat_history(conversation_id, updated, owner, message.project.strip())
+                    return MessageOutput(conversation_id=conversation_id, answer=answer, history=updated)
+                translated_results = []
+                for item_name, translated_text, truncated in translated_items:
+                    from_text = item_name in ("texto", "texto anterior")
+                    file_info = None
+                    if (not from_text) or truncated or len(translated_text) > 2200:
+                        try:
+                            file_info = file_workspace.save(
+                                owner, translation_filename(item_name, translation.target),
+                                translated_text,
+                            )
+                        except Exception:
+                            logger.warning("IACHAT_TRANSLATION_FILE_FAILED")
+                            file_info = None
+                    translated_results.append((item_name, translated_text, truncated, file_info))
+                answer = translation_answer(translated_results, translation.target)
+                updated = [*history, {"role": "user", "content": visible_text},
+                           {"role": "assistant", "content": answer}]
+                _save_chat_history(conversation_id, updated, owner, message.project.strip())
+                return MessageOutput(conversation_id=conversation_id, answer=answer, history=updated)
     # Counting words is exact and local: a model cannot count reliably and
     # must never answer that it has no tool for it.
     if message.text.strip() and not message.attachments and not regen and not edit_last:
@@ -629,6 +728,28 @@ def chat(message: MessageInput, request: Request, background_tasks: BackgroundTa
                        {"role": "assistant", "content": live_answer}]
             _save_chat_history(conversation_id, updated, owner, message.project.strip())
             return MessageOutput(conversation_id=conversation_id, answer=live_answer, history=updated)
+    # Explicit read-aloud orders produce real speech with a Cloudflare
+    # Workers AI voice; the MP3 is stored per owner and played inline.
+    if message.text.strip() and not message.attachments and not regen and not edit_last:
+        from .tts_tool import (
+            default_voice, is_tts_request, source_text_for_tts, synthesize,
+            tts_answer, voice_from_text,
+        )
+        if is_tts_request(message.text):
+            speech_source = source_text_for_tts(message.text, history)
+            if speech_source:
+                speech_voice = voice_from_text(message.text) or default_voice()
+                audio_id = None
+                try:
+                    audio_data, audio_mime = synthesize(speech_source, speech_voice)
+                    audio_id = audio_store.save(owner, speech_voice, audio_mime, audio_data)
+                except Exception:
+                    logger.warning("IACHAT_TTS_GENERATION_FAILED")
+                answer = tts_answer(audio_id, speech_voice)
+                updated = [*history, {"role": "user", "content": message.text},
+                           {"role": "assistant", "content": answer}]
+                _save_chat_history(conversation_id, updated, owner, message.project.strip())
+                return MessageOutput(conversation_id=conversation_id, answer=answer, history=updated)
     # Calculations in words with concrete numbers: the model writes a short
     # Python snippet and IAchat runs it in the same safe sandbox, so the
     # number is exact. If code or data is missing, the normal flow continues.
@@ -1243,6 +1364,53 @@ def generated_image(image_id: str, request: Request, download: int = 0):
             "Content-Disposition": disposition + '; filename="iachat-' + image_id[:8] + '.' + extension + '"',
             "X-Content-Type-Options": "nosniff",
             "Cache-Control": "private, max-age=86400",
+        },
+    )
+
+
+class TtsInput(BaseModel):
+    text: str = Field(min_length=1, max_length=6000)
+    voice: str = Field(default="", max_length=40)
+
+
+@app.get("/api/tts/voices")
+def tts_voices(request: Request):
+    _user(request)
+    from .tts_tool import default_voice, voices_payload
+    return {"voices": voices_payload(), "default": default_voice()}
+
+
+@app.post("/api/tts")
+def tts_speech(payload: TtsInput, request: Request):
+    _user(request)
+    from .tts_tool import TtsError, synthesize
+    try:
+        data, mime = synthesize(payload.text, payload.voice.strip() or None)
+    except TtsError as exc:
+        code = str(exc)
+        if code in ("empty_text", "unknown_voice"):
+            raise HTTPException(422, code) from exc
+        raise HTTPException(503, code) from exc
+    return RawResponse(
+        data, media_type=mime,
+        headers={"Cache-Control": "private, no-store",
+                 "X-Content-Type-Options": "nosniff"},
+    )
+
+
+@app.get("/api/audio/{audio_id}")
+def generated_audio(audio_id: str, request: Request, download: int = 0):
+    owner = _user(request)
+    row = audio_store.get(owner, audio_id)
+    if row is None:
+        raise HTTPException(404, "audio_not_found")
+    disposition = "attachment" if download else "inline"
+    return RawResponse(
+        row["data"], media_type=row["mime"],
+        headers={
+            "Content-Disposition": disposition + '; filename="iachat-' + audio_id[:8] + '.mp3"',
+            "X-Content-Type-Options": "nosniff",
+            "Cache-Control": "private, max-age=3600",
         },
     )
 

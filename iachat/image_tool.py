@@ -240,7 +240,8 @@ def _valid_image(data: bytes) -> str | None:
     return None
 
 
-def _cloudflare_target() -> tuple[str, str] | None:
+def cloudflare_ai_run_url(model: str) -> tuple[str, str] | None:
+    """Return ``(run_url, token)`` for one Workers AI model, or None."""
     token = (os.getenv("CLOUDFLARE_API_TOKEN", "").strip()
              or os.getenv("WORKERS_AI_API", "").strip())
     account = os.getenv("CLOUDFLARE_ACCOUNT_ID", "").strip()
@@ -249,12 +250,16 @@ def _cloudflare_target() -> tuple[str, str] | None:
         match = re.search(r"/accounts/([A-Za-z0-9_-]+)/ai$", base)
         if match:
             account = match.group(1)
-    if not token or not account:
+    if not token or (not account and not base):
         return None
-    url = (base + "/run/@cf/black-forest-labs/flux-1-schnell" if base else
-           "https://api.cloudflare.com/client/v4/accounts/"
-           + account + "/ai/run/@cf/black-forest-labs/flux-1-schnell")
-    return url, token
+    if base:
+        return base + "/run/" + model, token
+    return ("https://api.cloudflare.com/client/v4/accounts/"
+            + account + "/ai/run/" + model), token
+
+
+def _cloudflare_target() -> tuple[str, str] | None:
+    return cloudflare_ai_run_url("@cf/black-forest-labs/flux-1-schnell")
 
 
 def _cloudflare_image(prompt: str, timeout: float) -> tuple[bytes, str]:
