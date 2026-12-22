@@ -619,6 +619,16 @@ def chat(message: MessageInput, request: Request, background_tasks: BackgroundTa
                        {"role": "assistant", "content": tool_answer}]
             _save_chat_history(conversation_id, updated, owner, message.project.strip())
             return MessageOutput(conversation_id=conversation_id, answer=tool_answer, history=updated)
+    # Live weather and place lookups return exact data from Open-Meteo and
+    # Nominatim instead of asking a model to guess conditions or addresses.
+    if message.text.strip() and not message.attachments and not regen and not edit_last:
+        from .places_tool import places_chat_answer
+        live_answer = places_chat_answer(message.text)
+        if live_answer:
+            updated = [*history, {"role": "user", "content": message.text},
+                       {"role": "assistant", "content": live_answer}]
+            _save_chat_history(conversation_id, updated, owner, message.project.strip())
+            return MessageOutput(conversation_id=conversation_id, answer=live_answer, history=updated)
     # Calculations in words with concrete numbers: the model writes a short
     # Python snippet and IAchat runs it in the same safe sandbox, so the
     # number is exact. If code or data is missing, the normal flow continues.
