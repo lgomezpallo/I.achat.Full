@@ -1095,7 +1095,7 @@ MANIFEST = {
         {"src": icon_url(512), "sizes": "512x512", "type": "image/png", "purpose": "any maskable"}
     ]
 }
-SERVICE_WORKER = """const CACHE='iachat-shell-v18';
+SERVICE_WORKER = """const CACHE='iachat-shell-v19';
 const ICONS=['/icons/icon-192.png?v=0','/icons/icon-512.png?v=0'];
 const ASSETS=['/','/manifest.webmanifest'];
 self.addEventListener('install',event=>{
@@ -1110,7 +1110,10 @@ self.addEventListener('fetch',event=>{
  if(event.request.method!=='GET'||url.origin!==self.location.origin)return;
  if(url.pathname.startsWith('/api/')||url.pathname.startsWith('/auth/'))return;
  if(url.pathname==='/' ){
-  event.respondWith(fetch(event.request).catch(()=>caches.match('/')));
+  event.respondWith(fetch(event.request,{cache:'no-store'}).then(response=>{
+   if(response&&response.ok){const copy=response.clone();caches.open(CACHE).then(cache=>cache.put('/',copy))}
+   return response;
+  }).catch(()=>caches.match('/')));
   return;
  }
  if(ASSETS.includes(url.pathname)||url.pathname.startsWith('/icons/icon-')){

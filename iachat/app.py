@@ -302,7 +302,9 @@ def _conversation_markdown(title: str, history: list[dict]) -> str:
 # Startup must not spend inference quota. /api/router/status checks connectivity on demand.
 @app.get("/", response_class=HTMLResponse)
 def home():
-    return HTML
+    # The installed app must fetch the shell again on every open: the page and
+    # its styles change with each release and the old HTML must not stick.
+    return HTMLResponse(HTML, headers={"Cache-Control": "no-cache"})
 
 def _pwa_icon(size: int) -> bytes:
     from .icon import render_icon
@@ -325,7 +327,8 @@ def manifest():
 
 @app.get("/sw.js", response_class=PlainTextResponse)
 def service_worker():
-    return PlainTextResponse(SERVICE_WORKER, media_type="application/javascript")
+    return PlainTextResponse(SERVICE_WORKER, media_type="application/javascript",
+                             headers={"Cache-Control": "no-cache"})
 
 @app.get("/health")
 def health():

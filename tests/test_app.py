@@ -140,8 +140,12 @@ def test_installable_pwa():
     sources = {i["src"] for i in info["icons"]}
     assert all("?v=" in source for source in sources)
     assert 'rel="manifest"' in client.get("/").text
+    assert client.get("/").headers["cache-control"] == "no-cache"
     worker = client.get("/sw.js")
     assert worker.status_code == 200
+    assert worker.headers["cache-control"] == "no-cache"
+    # The shell is always fetched fresh, so installed apps pick up new CSS.
+    assert "cache:'no-store'" in worker.text
     assert "cache.addAll" in worker.text
     assert "/api/" in worker.text
     # The shell, the manifest and the worker must request the same versioned icons.
