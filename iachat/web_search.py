@@ -401,6 +401,13 @@ def search_web(query: str, *, timeout: float = 8.0, news_fallback: bool = False)
                     if unique:
                         return results[:MAX_RESULTS - len(unique)] + unique
             if general:
+                # Off-topic general feed hits (dictionary pages, unrelated
+                # logins) must not crowd out relevant results or Wikipedia.
+                if len(_search_terms(query)) >= 2:
+                    results = [
+                        item for item in results
+                        if _relevant_direct_fallback(item, query, minimum_overlap=1)
+                    ]
                 return _with_wikipedia(results, query, bounded_timeout)
             return results
         except (httpx.HTTPError, ET.ParseError, ValueError, OverflowError):

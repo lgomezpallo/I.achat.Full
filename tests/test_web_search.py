@@ -163,7 +163,7 @@ def test_general_search_mixes_wikipedia_entries(monkeypatch):
                 ("Antonio Meucci", "Inventor del teléfono"),
             )
         return httpx.Response(200, content=rss(
-            ("Documentación", "https://example.com/doc", "Guía")
+            ("Teléfono: historia", "https://example.com/doc", "Quién inventó el teléfono")
         ))
 
     install_http(monkeypatch, handler)
@@ -175,6 +175,25 @@ def test_general_search_mixes_wikipedia_entries(monkeypatch):
         "https://es.wikipedia.org/wiki/Antonio_Meucci",
     ]
     assert results[1]["snippet"] == "Teléfono antiguo"
+
+
+def test_general_search_drops_off_topic_feed_hits_before_mixing_wikipedia(monkeypatch):
+    def handler(request):
+        if request.url.host == "es.wikipedia.org":
+            return _wikipedia_answer(("Teléfono", "Invento de Antonio Meucci"))
+        return httpx.Response(200, content=rss(
+            ("Entrar na Roblox", "https://www.roblox.com/pt/login/", "Jogos online grátis"),
+            ("Teléfono antiguo", "https://example.com/telefono", "Historia del teléfono"),
+        ))
+
+    install_http(monkeypatch, handler)
+    results = web_search.search_web("quién inventó el teléfono")
+    urls = [item["url"] for item in results]
+    assert "https://www.roblox.com/pt/login/" not in urls
+    assert urls == [
+        "https://example.com/telefono",
+        "https://es.wikipedia.org/wiki/Tel%C3%A9fono",
+    ]
 
 
 def test_general_search_falls_back_to_wikipedia_when_feeds_fail(monkeypatch):
