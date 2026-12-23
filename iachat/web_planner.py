@@ -89,7 +89,7 @@ SELF_CONTAINED_TRANSFORMATION = re.compile(
 # are shapes of intent, never a topic list: any product, procedure, place or
 # person fits.
 LOOKUP_QUESTION = re.compile(
-    r"(?i)\b(?:cu[aá]ndo|cu[aá]nt[oa]s?|d[oó]nde|cu[aá]l(?:es)?)\b"
+    r"(?i)\b(?:cu[aá]ndo|cu[aá]nt[oa]s?|d[oó]nde|cu[aá]l(?:es)?|qui[eé]n(?:es)?)\b"
 )
 SITUATION_INTENT = re.compile(
     r"(?i)\b(?:tengo|tenemos|me\s+compr[eé]|compr[eé]|me\s+regalaron|"

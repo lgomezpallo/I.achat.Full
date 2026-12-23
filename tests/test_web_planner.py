@@ -114,6 +114,13 @@ def test_a_question_that_names_an_entity_searches():
         assert plan_web_lookup(question).action == "search", question
 
 
+def test_who_questions_search_like_other_fact_questions():
+    plan = plan_web_lookup("¿Quién inventó el teléfono?")
+    assert (plan.action, plan.reason) == ("search", "local_intent")
+    # Social questions are still chat, not a web lookup.
+    assert plan_web_lookup("¿Quién sos?").action == "answer"
+
+
 def test_local_decision_searches_without_any_model_call():
     """The reaction is decided locally: no provider call before the answer."""
     from iachat.web_planner import plan_web_lookup_semantic

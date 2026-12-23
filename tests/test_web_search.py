@@ -45,15 +45,16 @@ def test_bing_general_search_no_news_request(monkeypatch):
     calls = []
 
     def handler(request):
-        calls.append(request.url)
-        assert request.url.host == "www.bing.com"
+        calls.append(request.url.host)
+        assert request.url.host in ("www.bing.com", "es.wikipedia.org")
         return httpx.Response(200, content=rss(
             ("Documentación", "https://fastapi.tiangolo.com/tutorial/", "&lt;b&gt;Guía&lt;/b&gt; &amp; tutorial")
         ))
 
     install_http(monkeypatch, handler)
     result = web_search.search_web("Buscá documentación FastAPI")
-    assert len(calls) == 1
+    # The general feed result is kept; the encyclopedia lookup is bounded to one call.
+    assert calls == ["www.bing.com", "es.wikipedia.org"]
     assert result == [{
         "title": "Documentación",
         "url": "https://fastapi.tiangolo.com/tutorial/",
@@ -86,7 +87,8 @@ def test_timeless_query_does_not_use_news_only_fallback(monkeypatch):
 
     install_http(monkeypatch, handler)
     assert web_search.search_web("Manual de FastAPI") == []
-    assert calls == ["www.bing.com"]
+    # General queries may try Wikipedia as a fallback, never the news feeds.
+    assert calls == ["www.bing.com", "es.wikipedia.org"]
 
 
 def test_feed_filters_unsafe_links_and_duplicates(monkeypatch):
@@ -117,7 +119,7 @@ def test_oversized_stream_is_rejected(monkeypatch):
 
     install_http(monkeypatch, handler)
     assert web_search.search_web("documentación") == []
-    assert calls == ["www.bing.com"]
+    assert calls == ["www.bing.com", "es.wikipedia.org"]
 
 
 def test_oversized_content_length_is_rejected(monkeypatch):
@@ -142,6 +144,65 @@ def test_news_redirect_not_followed_and_generic_fallback_used(monkeypatch):
     install_http(monkeypatch, handler)
     assert len(web_search.search_web("Noticias de IA hoy")) == 1
     assert calls == ["news.google.com", "www.bing.com"]
+
+
+def _wikipedia_answer(*hits):
+    return httpx.Response(200, json={"query": {"search": [
+        {"title": title, "snippet": snippet} for title, snippet in hits
+    ]}})
+
+
+def test_general_search_mixes_wikipedia_entries(monkeypatch):
+    hosts = []
+
+    def handler(request):
+        hosts.append(request.url.host)
+        if request.url.host == "es.wikipedia.org":
+            return _wikipedia_answer(
+                ("Teléfono", '<span class="searchmatch">Teléfono</span> antiguo'),
+                ("Antonio Meucci", "Inventor del teléfono"),
+            )
+        return httpx.Response(200, content=rss(
+            ("Documentación", "https://example.com/doc", "Guía")
+        ))
+
+    install_http(monkeypatch, handler)
+    results = web_search.search_web("quién inventó el teléfono")
+    assert hosts == ["www.bing.com", "es.wikipedia.org"]
+    assert [item["url"] for item in results] == [
+        "https://example.com/doc",
+        "https://es.wikipedia.org/wiki/Tel%C3%A9fono",
+        "https://es.wikipedia.org/wiki/Antonio_Meucci",
+    ]
+    assert results[1]["snippet"] == "Teléfono antiguo"
+
+
+def test_general_search_falls_back_to_wikipedia_when_feeds_fail(monkeypatch):
+    def handler(request):
+        if request.url.host == "es.wikipedia.org":
+            return _wikipedia_answer(("Fotosíntesis", "Proceso de las plantas"))
+        return httpx.Response(503)
+
+    install_http(monkeypatch, handler)
+    assert web_search.search_web("fotosíntesis") == [{
+        "title": "Fotosíntesis",
+        "url": "https://es.wikipedia.org/wiki/Fotos%C3%ADntesis",
+        "snippet": "Proceso de las plantas",
+    }]
+
+
+def test_current_questions_never_wait_for_wikipedia(monkeypatch):
+    hosts = []
+
+    def handler(request):
+        hosts.append(request.url.host)
+        return httpx.Response(200, content=rss(
+            ("Partido", "https://example.com/partido", "Horario por confirmar")
+        ))
+
+    install_http(monkeypatch, handler)
+    web_search.search_web("¿Cuándo juega River?")
+    assert "es.wikipedia.org" not in hosts
 
 
 def test_blank_query_never_uses_network(monkeypatch):

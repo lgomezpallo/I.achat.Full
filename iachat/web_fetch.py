@@ -139,7 +139,7 @@ def fetch_page(
             "GET", target,
             headers={
                 "Host": host,
-                "User-Agent": "IAchat/1.0 (bounded public page reader)",
+                "User-Agent": "IAchat/1.0 (https://ia-chat.duckdns.org; bounded public page reader)",
                 "Accept": "text/html, text/plain, application/xhtml+xml",
                 "Accept-Encoding": "identity",
                 "Connection": "close",

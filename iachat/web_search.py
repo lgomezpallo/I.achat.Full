@@ -7,12 +7,13 @@ from __future__ import annotations
 
 import html
 import ipaddress
+import json
 import re
 import unicodedata
 import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
-from urllib.parse import parse_qs, urlsplit, urlunsplit
+from urllib.parse import parse_qs, quote, urlsplit, urlunsplit
 
 import httpx
 
@@ -51,6 +52,11 @@ RSS_HEADERS = {
 BING_RSS = "https://www.bing.com/search"
 BING_NEWS_RSS = "https://www.bing.com/news/search"
 GOOGLE_NEWS_RSS = "https://news.google.com/rss/search"
+WIKIPEDIA_API = "https://{lang}.wikipedia.org/w/api.php"
+WIKIPEDIA_HEADERS = {
+    "User-Agent": "IAchat/1.0 (https://ia-chat.duckdns.org; public search evidence)",
+    "Accept": "application/json",
+}
 
 
 def needs_current_information(text: str) -> bool:
@@ -252,6 +258,72 @@ def _plausibly_relevant(item: dict[str, str], query: str) -> bool:
     return True
 
 
+def _wikipedia_results(query: str, timeout: float, lang: str = "es",
+                       limit: int = 4) -> list[dict[str, str]]:
+    """Keyless Wikipedia search entries for general (non-news) queries.
+
+    Titles and excerpts come from the fixed public API and stay labelled as
+    unverified snippets, like RSS entries. No returned link is fetched here.
+    """
+    params = {
+        "action": "query", "list": "search", "srsearch": query[:300],
+        "srlimit": str(max(1, min(limit, MAX_RESULTS))), "format": "json",
+        "utf8": "1",
+    }
+    try:
+        with httpx.Client(timeout=timeout, follow_redirects=False) as client:
+            with client.stream("GET", WIKIPEDIA_API.format(lang=lang),
+                               params=params, headers=WIKIPEDIA_HEADERS) as response:
+                response.raise_for_status()
+                if int(response.headers.get("content-length", "0")) > MAX_RESPONSE_BYTES:
+                    return []
+                payload = bytearray()
+                for chunk in response.iter_bytes():
+                    payload.extend(chunk)
+                    if len(payload) > MAX_RESPONSE_BYTES:
+                        return []
+        data = json.loads(payload)
+    except (httpx.HTTPError, ValueError, TypeError, OverflowError):
+        return []
+    hits = ((data.get("query") or {}).get("search") if isinstance(data, dict) else None) or []
+    results: list[dict[str, str]] = []
+    seen: set[str] = set()
+    for hit in hits[:MAX_RESULTS]:
+        if not isinstance(hit, dict):
+            continue
+        title = _clean_snippet(str(hit.get("title") or ""), 180)
+        if not title:
+            continue
+        link = ("https://" + lang + ".wikipedia.org/wiki/"
+                + quote(title.replace(" ", "_"), safe=""))
+        if not _public_https_link(link) or link in seen:
+            continue
+        seen.add(link)
+        results.append({
+            "title": title, "url": link,
+            "snippet": _clean_snippet(str(hit.get("snippet") or ""), 450),
+        })
+    return results
+
+
+def _with_wikipedia(results: list[dict[str, str]], query: str,
+                    timeout: float) -> list[dict[str, str]]:
+    """Mix up to two Wikipedia entries into a general search result list."""
+    wikipedia = _wikipedia_results(query, timeout)
+    if not wikipedia:
+        return results[:MAX_RESULTS]
+    keep = list(results[:max(0, MAX_RESULTS - min(len(wikipedia), 2))])
+    seen = {item["url"] for item in keep}
+    for item in wikipedia:
+        if len(keep) >= MAX_RESULTS:
+            break
+        if item["url"] in seen:
+            continue
+        seen.add(item["url"])
+        keep.append(item)
+    return keep
+
+
 def search_web(query: str, *, timeout: float = 8.0, news_fallback: bool = False) -> list[dict[str, str]]:
     """Use general RSS for evergreen search, news RSS for current information.
 
@@ -276,7 +348,8 @@ def search_web(query: str, *, timeout: float = 8.0, news_fallback: bool = False)
     news = (GOOGLE_NEWS_RSS, {
         "q": query, "hl": "es-419", "gl": "AR", "ceid": "AR:es-419",
     })
-    sources = [news, bing_news, bing] if needs_current_information(query) or news_fallback else [bing]
+    general = not (needs_current_information(query) or news_fallback)
+    sources = [bing] if general else [news, bing_news, bing]
     for url, params in sources:
         try:
             results = [
@@ -327,9 +400,13 @@ def search_web(query: str, *, timeout: float = 8.0, news_fallback: bool = False)
                             break
                     if unique:
                         return results[:MAX_RESULTS - len(unique)] + unique
+            if general:
+                return _with_wikipedia(results, query, bounded_timeout)
             return results
         except (httpx.HTTPError, ET.ParseError, ValueError, OverflowError):
             continue
+    if general:
+        return _wikipedia_results(query, bounded_timeout, limit=MAX_RESULTS)
     return []
 
 
