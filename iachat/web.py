@@ -76,7 +76,7 @@ header{height:62px;min-height:62px;display:flex;align-items:center;justify-conte
 <div class="bottom">
 <button type="button" id="reminderNotice" class="history-item hidden" style="margin:0 0 8px"></button>
 <div class="attachment-menu" id="attachmentMenu" hidden><button type="button" id="pickImages">🖼️ Imagen <span>JPG, PNG o WebP</span></button><button type="button" id="takePhoto">📷 Cámara <span>Sacar una foto</span></button><button type="button" id="recordVoice">🎙️ Grabar nota de voz <span>Se transcribe al enviar</span></button><button type="button" id="pickAudio">🎧 Audio <span>MP3, M4A, OGG, WAV, WebM o FLAC</span></button><button type="button" id="pickDocuments">📄 Documento <span>PDF, Word, Excel, EPUB, PowerPoint, texto y más</span></button><button type="button" id="composeFile">✦ Crear archivo <span>TXT, MD, CSV, JSON, HTML, PDF, Word, Excel</span></button></div>
-<form id="form" class="composer"><button type="button" class="attach" aria-expanded="false" aria-controls="attachmentMenu" title="Adjuntar imagen o documento" aria-label="Abrir menú de adjuntos"><span class="attach-icon" aria-hidden="true"><svg class="i sm" viewBox="0 0 24 24"><path d="m21.4 11-9.2 9.2a6 6 0 0 1-8.5-8.5l8.6-8.6A4 4 0 1 1 18 8.8l-8.6 8.6a2 2 0 0 1-2.8-2.8l8.5-8.5"/></svg></span></button><input type="file" id="attachments" multiple hidden><input type="file" id="imageAttachments" accept="image/jpeg,image/png,image/webp" multiple hidden><input type="file" id="cameraAttachment" accept="image/*" capture="environment" hidden><input type="file" id="audioAttachments" accept=".mp3,.m4a,.mp4,.mpeg,.mpga,.ogg,.oga,.opus,.wav,.webm,.flac,audio/*" multiple hidden><textarea id="input" rows="1" placeholder="Escribí un mensaje…"></textarea><button class="attach mic" type="button" id="dictate" title="Dictar mensaje" aria-label="Dictar mensaje por voz" aria-pressed="false"><svg class="i sm" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="2.6" width="6" height="11" rx="3"/><path d="M5.5 11.6a6.5 6.5 0 0 0 13 0M12 18.1V21"/></svg></button><button class="attach stop hidden" type="button" id="stopSend" aria-label="Detener la respuesta" title="Detener">■</button><button class="send" aria-label="Enviar"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19.5V5M6.5 10.5 12 5l5.5 5.5"/></svg></button></form>
+<form id="form" class="composer"><button type="button" class="attach" aria-expanded="false" aria-controls="attachmentMenu" title="Adjuntar imagen o documento" aria-label="Abrir menú de adjuntos"><span class="attach-icon" aria-hidden="true"><svg class="i sm" viewBox="0 0 24 24"><path d="m21.4 11-9.2 9.2a6 6 0 0 1-8.5-8.5l8.6-8.6A4 4 0 1 1 18 8.8l-8.6 8.6a2 2 0 0 1-2.8-2.8l8.5-8.5"/></svg></span></button><input type="file" id="attachments" multiple hidden><input type="file" id="imageAttachments" accept="image/jpeg,image/png,image/webp" multiple hidden><input type="file" id="cameraAttachment" accept="image/*" capture="environment" hidden><input type="file" id="audioAttachments" accept=".mp3,.m4a,.mp4,.mpeg,.mpga,.ogg,.oga,.opus,.wav,.webm,.flac,audio/*" multiple hidden><textarea id="input" rows="1" placeholder="Escribí un mensaje…"></textarea><button class="attach mic" type="button" id="dictate" title="Dictar mensaje" aria-label="Dictar mensaje por voz" aria-pressed="false"><svg class="i sm" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="2.6" width="6" height="11" rx="3"/><path d="M5.5 11.6a6.5 6.5 0 0 0 13 0M12 18.1V21"/></svg></button><button class="attach mic" type="button" id="voiceMode" title="Conversación por voz: escucha, responde y vuelve a escuchar" aria-label="Conversación por voz" aria-pressed="false"><svg class="i sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 14v-2a8 8 0 0 1 16 0v2"/><rect x="3" y="13.5" width="4" height="7" rx="2"/><rect x="17" y="13.5" width="4" height="7" rx="2"/></svg></button><button class="attach stop hidden" type="button" id="stopSend" aria-label="Detener la respuesta" title="Detener">■</button><button class="send" aria-label="Enviar"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19.5V5M6.5 10.5 12 5l5.5 5.5"/></svg></button></form>
 <p id="selectedFiles" class="note"></p><p id="note" class="note">Revisá la información importante antes de usarla.</p></div>
 <aside id="drawer"><div class="drawer-head"><strong>Conversaciones</strong><button id="close" class="iconbtn">×</button></div><button class="history-item" id="drawerNew">+ Nueva conversación</button><input id="historySearch" type="search" placeholder="Buscar en mis conversaciones" autocomplete="off" style="width:100%;padding:11px;margin-bottom:10px;background:var(--bg);color:var(--txt);border:1px solid var(--edge);border-radius:11px"><div id="historySearchStatus" style="font-size:12px;color:var(--muted)"></div><button type="button" class="history-item" id="toggleArchived">Ver archivadas</button><div id="historyList"></div></aside><aside id="settingsDrawer" aria-label="Opciones"><div class="drawer-head"><strong>Opciones</strong><button id="closeSettings" class="iconbtn" aria-label="Cerrar opciones">×</button></div><div id="usageLine" class="usage-line"></div><button type="button" class="history-item" id="themeToggle">Tema: oscuro</button><label for="ttsVoice" style="display:block;font-size:12px;margin-top:10px;color:var(--muted)">Voz para leer respuestas</label><select id="ttsVoice" style="width:100%;background:var(--bg);color:var(--txt);border:1px solid var(--edge);border-radius:10px;padding:9px"><option value="">Voz predeterminada</option></select><strong>Memoria</strong><label for="projectScope" style="display:block;font-size:12px;margin-top:10px;color:var(--muted)">Proyecto activo (vacío = General)</label><input id="projectScope" maxlength="60" list="projectSuggestions" placeholder="General" autocomplete="off" style="width:100%;background:var(--bg);color:var(--txt);border:1px solid var(--edge);border-radius:10px;padding:9px"><datalist id="projectSuggestions"></datalist><p style="color:var(--muted);font-size:12px">Datos que IAchat recordará entre conversaciones.</p><button class="history-item" id="suggestMemories" type="button">✦ Sugerir recuerdos de este chat</button><div id="memorySuggestions"></div><div id="memoryList"></div><button type="button" class="history-item" id="showAutoMemories">Ver recuerdos automáticos recientes</button><div id="autoMemoryLog"></div><form id="memoryForm"><textarea id="memoryInput" rows="2" maxlength="1000" placeholder="Agregar algo para recordar" style="width:100%;background:var(--bg);color:var(--txt);border:1px solid var(--edge);border-radius:10px;padding:10px" required></textarea><button class="history-item" type="submit">+ Guardar recuerdo</button></form><hr style="border:0;border-top:1px solid var(--edge)"><strong>Notas rápidas</strong><p style="font-size:12px;color:var(--muted);margin:6px 0">Apuntes que no van al chat; insertalos cuando quieras.</p><form id="noteForm"><textarea id="noteInput" rows="2" maxlength="2000" placeholder="Nueva nota rápida" style="width:100%;background:var(--bg);color:var(--txt);border:1px solid var(--edge);border-radius:10px;padding:10px" required></textarea><button class="history-item" type="submit">+ Guardar nota</button></form><div id="noteList"></div><hr style="border:0;border-top:1px solid var(--edge)"><strong>Recordatorios</strong><form id="reminderForm"><input id="reminderInput" maxlength="200" placeholder="Ej. revisar el deploy" required style="width:100%;padding:10px;margin:8px 0;background:var(--bg);color:var(--txt);border:1px solid var(--edge);border-radius:10px"><label for="reminderDue" style="display:block;font-size:12px;color:var(--muted)">Vence (opcional)</label><input id="reminderDue" type="date" style="width:100%;padding:10px;margin:6px 0;background:var(--bg);color:var(--txt);border:1px solid var(--edge);border-radius:10px"><button class="history-item" type="submit">+ Agregar recordatorio</button></form><div id="reminderList"></div><hr style="border:0;border-top:1px solid var(--edge)"><strong>Plantillas</strong><p style="font-size:12px;color:var(--muted);margin:6px 0">Tocá una plantilla para cargar su texto en el mensaje.</p><form id="templateForm"><input id="templateTitle" maxlength="60" placeholder="Título" required style="width:100%;padding:10px;margin:8px 0;background:var(--bg);color:var(--txt);border:1px solid var(--edge);border-radius:10px"><textarea id="templateBody" rows="3" maxlength="2000" placeholder="Texto de la plantilla" required style="width:100%;background:var(--bg);color:var(--txt);border:1px solid var(--edge);border-radius:10px;padding:10px"></textarea><button class="history-item" type="submit">+ Guardar plantilla</button></form><div id="templateList"></div><hr style="border:0;border-top:1px solid var(--edge)"><strong>Instrucciones del proyecto</strong><p style="font-size:12px;color:var(--muted);margin:6px 0">Cómo querés que IAchat responda en el proyecto activo.</p><textarea id="projectInstructions" rows="3" maxlength="2000" placeholder="Ej. respondé en español rioplatense, con pasos numerados" style="width:100%;background:var(--bg);color:var(--txt);border:1px solid var(--edge);border-radius:10px;padding:10px"></textarea><button class="history-item" id="saveProjectInstructions" type="button">Guardar instrucciones</button><div id="accountAdmin" class="hidden"><hr style="border:0;border-top:1px solid var(--edge)"><strong>Administrar cuentas</strong><div id="accountList"></div><form id="accountForm"><input id="newUsername" placeholder="Nuevo usuario" minlength="3" maxlength="32" required style="width:100%;padding:10px;margin:8px 0;background:var(--bg);color:var(--txt);border:1px solid var(--edge)"><input id="newPassword" type="password" minlength="8" placeholder="Contraseña (mínimo 8 caracteres)" required style="width:100%;padding:10px;background:var(--bg);color:var(--txt);border:1px solid var(--edge)"><button class="history-item" type="submit">+ Agregar cuenta</button></form><button type="button" class="history-item" id="showAudit">Ver actividad reciente</button><div id="auditLog"></div></div><hr style="border:0;border-top:1px solid var(--edge)"><strong>Habilidades</strong><p style="font-size:12px;color:var(--muted);margin:6px 0">Recetas que IAchat ejecuta sola cuando pedís algo parecido. Por ejemplo: "pasá esta foto a Excel". También podés pedirlo en el chat: "guardá una habilidad para pasar documentos a PDF".</p><div id="skillList"></div><form id="skillForm"><input id="skillName" maxlength="60" placeholder="Nombre de la habilidad" required style="width:100%;padding:10px;margin:8px 0;background:var(--bg);color:var(--txt);border:1px solid var(--edge);border-radius:10px"><select id="skillPlan" style="width:100%;padding:10px;margin:0 0 8px;background:var(--bg);color:var(--txt);border:1px solid var(--edge);border-radius:10px"></select><textarea id="skillTriggers" rows="3" maxlength="1000" placeholder="Frases que la activan, una por línea" required style="width:100%;background:var(--bg);color:var(--txt);border:1px solid var(--edge);border-radius:10px;padding:10px"></textarea><button class="history-item" type="submit">+ Guardar habilidad</button></form><hr style="border:0;border-top:1px solid var(--edge)"><strong>Mis archivos</strong><p style="font-size:12px;color:var(--muted)">Archivos descargables creados o editados con IAchat.</p><button type="button" class="history-item" id="newWorkspaceFile">+ Crear archivo con IA</button><div id="workspaceFiles"></div><button class="history-item" id="exportData" type="button">↓ Exportar mis conversaciones y memoria</button><button class="history-item" id="deleteAccount" type="button" style="color:#ff9da7">Borrar mi cuenta y mis datos</button><button class="history-item" id="logout">Cerrar sesión</button></aside>
 <div id="login" class="hidden"><form class="loginbox" id="loginForm"><h2>IAchat</h2><p>Tu espacio privado de conversación.</p><a id="googleLogin" href="/auth/google/start" class="hidden" style="display:block;text-align:center;padding:13px;border-radius:12px;background:#fff;color:#222;font-weight:650;text-decoration:none">Continuar con Google</a><p id="legacyLoginLabel" style="font-size:12px">Acceso con contraseña</p><input id="username" autocomplete="username" value="admin" placeholder="Usuario" required><input id="password" type="password" autocomplete="current-password" placeholder="Contraseña" required><button>Entrar</button><span id="loginError"></span></form></div>
@@ -233,7 +233,7 @@ function addSources(node,sources){
  });
  if(box.children.length>1)node.appendChild(box)
 }
-function reset(){clearFileMode();conversationId=null;messages.innerHTML='<div class="empty" id="empty">¿En qué te puedo ayudar?</div>';input.value='';loadDraft();drawer.classList.remove('open');settingsDrawer.classList.remove('open');}
+function reset(){clearFileMode();if(window.stopVoiceMode)window.stopVoiceMode();conversationId=null;messages.innerHTML='<div class="empty" id="empty">¿En qué te puedo ayudar?</div>';input.value='';loadDraft();drawer.classList.remove('open');settingsDrawer.classList.remove('open');}
 var searchTimer, searchSequence=0;
 document.getElementById('historySearch').addEventListener('input',function(){
  var term=this.value.trim(), sequence=++searchSequence;
@@ -914,6 +914,104 @@ async function shareMessage(index){
   };
   recognition.onend=function(){dictating=false;button.classList.remove('recording');button.setAttribute('aria-pressed','false')};
   try{dictating=true;button.classList.add('recording');button.setAttribute('aria-pressed','true');recognition.start()}catch(e){dictating=false;button.classList.remove('recording')}
+ }
+})();
+(function(){
+ var Speech=window.SpeechRecognition||window.webkitSpeechRecognition,button=document.getElementById('voiceMode');
+ if(!Speech||!button){if(button)button.hidden=true;return}
+ var active=false,recognition=null,turn=false,speaking=false,retryTimer=null;
+ function sleep(ms){return new Promise(function(resolve){setTimeout(resolve,ms)})}
+ function paint(){button.classList.toggle('recording',active);button.setAttribute('aria-pressed',String(active))}
+ function clearRetry(){if(retryTimer){clearTimeout(retryTimer);retryTimer=null}}
+ function stopVoiceMode(message){
+  if(!active&&!turn&&!speaking){clearRetry();return}
+  active=false;clearRetry();
+  if(recognition){var r=recognition;recognition=null;try{r.abort()}catch(e){}}
+  if(speaking){stopSpeaking();speaking=false}
+  paint();if(message)notify(message)
+ }
+ window.stopVoiceMode=function(){stopVoiceMode()};
+ function browserSpeak(text,onDone){
+  if(!('speechSynthesis' in window)){onDone();return}
+  try{window.speechSynthesis.cancel()}catch(e){}
+  var utterance=new SpeechSynthesisUtterance(plainForSpeech(text));utterance.lang='es-ES';
+  var voices=window.speechSynthesis.getVoices().filter(function(v){return /^es/i.test(v.lang)});
+  if(voices.length)utterance.voice=voices[0];
+  var done=false;function finish(){if(done)return;done=true;onDone()}
+  utterance.onend=finish;utterance.onerror=finish;
+  try{window.speechSynthesis.speak(utterance)}catch(e){finish()}
+ }
+ function voiceSpeak(text){
+  return new Promise(function(resolve){
+   var plain=plainForSpeech(text);
+   if(!plain||!active){resolve();return}
+   speaking=true;
+   var finished=false;
+   function finish(){
+    if(finished)return;finished=true;speaking=false;
+    if(speechUrl){try{URL.revokeObjectURL(speechUrl)}catch(e){}speechUrl=null}
+    speechAudio=null;resolve()
+   }
+   function fallback(){if(!active){finish();return}browserSpeak(plain,finish)}
+   fetch('/api/tts',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({text:plain,voice:ttsVoice()})}).then(function(r){
+    if(!r.ok)throw Error('tts_unavailable');
+    return r.blob()
+   }).then(function(blob){
+    if(!active){finish();return}
+    speechUrl=URL.createObjectURL(blob);speechAudio=new Audio(speechUrl);
+    speechAudio.onended=finish;speechAudio.onerror=fallback;
+    return speechAudio.play().catch(function(){try{speechAudio.pause()}catch(e){}fallback()});
+   }).catch(fallback);
+  })
+ }
+ function scheduleListen(delay){
+  clearRetry();
+  if(!active||busy||turn||speaking)return;
+  retryTimer=setTimeout(function(){retryTimer=null;startListening()},delay||300);
+ }
+ async function handleTurn(text){
+  if(busy||turn||!active)return;
+  turn=true;
+  try{
+   var before=document.querySelectorAll('.msg.assistant').length;
+   input.value=text;saveDraft();
+   document.getElementById('form').requestSubmit();
+   await sleep(120);
+   var deadline=Date.now()+300000;
+   while(busy&&Date.now()<deadline)await sleep(300);
+   if(busy){stopVoiceMode('El modo voz se detuvo: la respuesta tardó demasiado.');return}
+   var nodes=Array.prototype.slice.call(document.querySelectorAll('.msg.assistant:not(.waiting):not(.error)'));
+   var answer=nodes.length>before?nodes[nodes.length-1]:null;
+   if(!answer){notify('No se pudo enviar el mensaje por voz. Seguí escuchando.');return}
+   await voiceSpeak(answer.dataset.raw||answer.textContent||'');
+  }catch(e){
+   notify('El modo voz tuvo un problema. Tocá el botón para reintentar.')
+  }finally{turn=false;if(active)scheduleListen(350)}
+ }
+ function startListening(){
+  if(!active||busy||turn||speaking||recognition)return;
+  var r=new Speech();r.lang='es-ES';r.interimResults=false;r.continuous=false;r.maxAlternatives=1;
+  recognition=r;
+  r.onresult=function(event){
+   var text='';for(var i=event.resultIndex;i<event.results.length;i++)text+=event.results[i][0].transcript;
+   text=text.trim();
+   if(recognition===r){recognition=null;try{r.abort()}catch(e){}}
+   if(active&&text)handleTurn(text);
+  };
+  r.onerror=function(event){
+   if(recognition===r)recognition=null;
+   if(event&&(event.error==='not-allowed'||event.error==='service-not-allowed')){stopVoiceMode('Habilitá el micrófono del navegador para usar el modo voz.');return}
+   scheduleListen(600);
+  };
+  r.onend=function(){if(recognition===r)recognition=null;scheduleListen(300)};
+  try{r.start()}catch(e){recognition=null;scheduleListen(800)}
+ }
+ button.onclick=function(){
+  if(active){stopVoiceMode();return}
+  active=true;paint();
+  if(busy||turn){scheduleListen(600);return}
+  notify('Modo voz activado: hablá y esperá la respuesta. Tocá el botón para salir.');
+  startListening()
  }
 })();
 var findIndex=-1;

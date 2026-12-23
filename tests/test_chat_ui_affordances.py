@@ -38,6 +38,14 @@ def test_unfinished_answer_offers_a_continue_action():
     assert "Continuá tu respuesta anterior exactamente donde quedó" in HTML
 
 
+def test_voice_mode_loops_listen_answer_and_speak():
+    assert 'id="voiceMode"' in HTML
+    assert "function startListening()" in HTML
+    assert "function voiceSpeak(" in HTML
+    assert "window.stopVoiceMode=function()" in HTML
+    assert "if(window.stopVoiceMode)window.stopVoiceMode();" in HTML
+
+
 def test_find_bar_and_theme_toggle_are_wired():
     for element in ('find', 'findBar', 'findInput', 'findStatus', 'findPrev', 'findNext', 'findClose'):
         assert f'id="{element}"' in HTML
