@@ -46,6 +46,22 @@ def test_voice_mode_loops_listen_answer_and_speak():
     assert "if(window.stopVoiceMode)window.stopVoiceMode();" in HTML
 
 
+def test_conversations_can_be_selected_and_bulk_deleted():
+    assert 'id="selectConversations"' in HTML
+    assert 'id="bulkDelete"' in HTML
+    assert "function deleteSelectedConversations(" in HTML
+    assert "function setSelecting(" in HTML
+    assert "selectedIds" in HTML
+    assert "/api/conversations/" in HTML
+
+
+def test_clicking_outside_closes_drawers():
+    assert "document.addEventListener('pointerdown'" in HTML
+    assert "!drawer.contains(e.target)" in HTML
+    assert "!settingsDrawer.contains(e.target)" in HTML
+    assert "function closeHistoryDrawer(" in HTML
+
+
 def test_find_bar_and_theme_toggle_are_wired():
     for element in ('find', 'findBar', 'findInput', 'findStatus', 'findPrev', 'findNext', 'findClose'):
         assert f'id="{element}"' in HTML
